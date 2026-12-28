@@ -5,9 +5,10 @@ PM distribui somente após merge das dependências. Cada linha é uma task e um 
 | ID | Responsável | Depende de | Escopo e condição de aceite |
 |---|---|---|---|
 | Z000 | CI | — | Publicar plano, agentes e hooks; testar bloqueios e proteger main antes do primeiro merge. |
+| Z014 | CI | Z000 | Generalizar o alvo para aparelhos Android compatíveis sem requisito de marca/modelo; estabelecer baseline API 31/35 em emuladores isolados, sem alegação de cobertura de peculiaridades OEM. |
 | Z001 | Dev1 | Z000 | Criar `:app`, wrapper, JDK compatível, Compose, licença, manifest e contratos mínimos do design. APK debug instala e abre prévia sem privilégios. |
 | Z002 | CI | Z001 | Pipeline obrigatório em PR, SDK fixado, emulador, relatórios e validação de hooks. Demonstrar falha bloqueante e execução verde. |
-| Z003 | Dev3 | Z002 | Prova de Device Owner, saída e recuperação em emulador descartável e POCO autorizado. Registrar resultados e limitações sem impor bloqueio persistente. |
+| Z003 | Dev3 | Z002, Z014 | Prova de Device Owner, saída e recuperação em emulador descartável. Registrar resultados e limitações sem impor bloqueio persistente. |
 | Z004 | Dev1 | Z002 | `home`: grade com dados de teste, relógio e ações acessíveis. Testar 320 dp, fonte 200%, TalkBack e Home (U1). |
 | Z005 | Dev2 | Z002 | `apps`: catálogo e intents para apps, telefonia e emergência. Simular app ausente, múltiplos handlers e câmera sem permissão (U2–3). |
 | Z006 | Dev4 | Z002 | `profile`: validar, persistir e recuperar perfil. Testar duplicados, corrupção e restart (U4). |
@@ -16,7 +17,7 @@ PM distribui somente após merge das dependências. Cada linha é uma task e um 
 | Z009 | Dev1 | Z004–Z007 | Conectar Home, discador, contatos e editor à prévia. Validar salvar/cancelar e perfil distinto do exemplo (U1–4). |
 | Z010 | Dev3 | Z008, Z009 | `policy`: Home persistente, lista técnica, restrições, notificações e reboot. Validar links, recentes e rollback sem bloquear chamadas (U1–3, U5). |
 | Z011 | Dev4 | Z010 | Manutenção temporária e reaplicação após timeout, reboot ou falha. Provar retorno de Ajustes e negar acesso sem PIN (U6). |
-| Z012 | Dev2 | Z011 | Testes ponta a ponta e guia de instalação, atualização, recuperação e desprovisionamento. QA repete U1–6 em API 31/35 e POCO real. |
+| Z012 | Dev2 | Z011, Z014 | Testes ponta a ponta e guia de instalação, atualização, recuperação e desprovisionamento. QA repete U1–6 em emuladores isolados API 31 e API 35. |
 | Z013 | CI | Z012 | Validar licença, assinatura externa ao Git, checksum e atualização sobre versão anterior de teste. Publicar somente após homologação e autorização. |
 
-Z003–Z006 formam a primeira onda paralela. PM reserva um único agente por vez para o aparelho físico e serializa alterações em Gradle, manifest e composição da Activity. Falha de emergência, chamada, retorno ou recuperação bloqueia entrega; abrir task corretiva e repetir cenário. Testar acesso ao discador sem efetuar chamadas reais de emergência.
+Z003–Z006 formam a primeira onda paralela após as dependências. Serializar alterações em Gradle, manifest e composição da Activity. Falha de emergência, chamada, retorno ou recuperação bloqueia entrega; abrir task corretiva e repetir cenário. Testar acesso ao discador sem efetuar chamadas reais de emergência.
