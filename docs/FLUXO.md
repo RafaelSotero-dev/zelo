@@ -6,7 +6,7 @@ Abrir o OpenCode na worktree da task para carregar `opencode.json`. PM: GPT 6 Lu
 
 Na primeira checkout que contém estes arquivos, rode `sh scripts/install-hooks.sh`. Repetir em cada clone e após atualizar hooks. A instalação é local ao repositório e compartilhada por suas worktrees. Git não impede edições soltas; os hooks barram commits fora da worktree correspondente, merges locais na base e push para main. Hooks locais podem ser contornados e não comprovam aprovação.
 
-**Servidor obrigatório:** publicar a referência inicial vazia de main antes de integrar qualquer task. Configurar proteção sem bypass, inclusive administradores: PR obrigatório, pelo menos uma aprovação independente, invalidar aprovações antigas, resolver discussões, exigir branch atualizada e checks obrigatórios verdes, proibir exclusão, push direto e force push. Z000 exige revisão e validação de bootstrap; tornar os checks Android obrigatórios assim que disponíveis. Sem remoto ou proteção, parar antes da integração. QA não substitui a aprovação formal do PR.
+**Servidor obrigatório:** PR obrigatório inclusive para administradores, zero revisões GitHub adicionais, discussões resolvidas, branch atualizada, checks `Zelo QA` e `Zelo bootstrap` verdes. Proibir exclusão, push direto e force push. Tornar os checks Android obrigatórios assim que disponíveis. Sem remoto ou proteção, parar antes da integração.
 
 ## Ciclo obrigatório
 
@@ -22,8 +22,8 @@ Na primeira checkout que contém estes arquivos, rode `sh scripts/install-hooks.
 2. Dev entra na worktree, implementa, testa e faz commits isolados. Não tocar em outra task, stash global ou arquivos principais. Entregar árvore limpa ao QA; nenhum escritor simultâneo.
 3. QA revisa diff contra a base e executa a matriz abaixo. Falha retorna ao responsável na mesma task.
 4. Dev executa `git fetch origin main` e `git merge --no-edit origin/main` **na branch da task**. Resolver conflitos ali, sem sobrescrever mudanças alheias. Se houver dúvida, parar e acionar PM.
-5. QA repete todos os gates, mesmo sem mudança. Registrar task, SHA da base e HEAD, comandos, resultados e evidências sem dados pessoais. Nova mudança invalida o parecer.
-6. CI verifica `git merge-base --is-ancestor origin/main HEAD`, ausência de conflitos e árvore limpa. Publica `git push -u origin HEAD:refs/heads/task/Z004` (ajustar ID), abre PR para main com aceite e evidências. Só integrar pela plataforma após PASS do QA, checks e aprovações no SHA atual. Se main avançar, voltar ao passo 4. Preferir merge commit para comprovar ancestralidade.
+5. Dev publica apenas a branch com `git push -u origin HEAD:refs/heads/task/Z004` (ajustar ID). QA repete todos os gates, mesmo sem mudança. Registrar task, SHA da base e HEAD, comandos, resultados e evidências sem dados pessoais. QA publica o status abaixo **antes do PR**. Nova mudança invalida o parecer.
+6. CI confere o parecer e o status remoto, abre PR para main com evidências e acompanha os checks. Com todos verdes, PR limpo, sem conflitos ou pendências, realizar merge pelo GitHub sem nova aprovação. Se main avançar, voltar ao passo 4; se HEAD mudar, repetir o QA e validar novamente o PR existente.
 7. CI confirma PR integrado no servidor. Na raiz principal, executar abaixo apenas com worktree limpa, sem sessões ativas e SHA integrado. Se a branch remota já foi apagada, omitir a última linha. Nunca forçar limpeza.
 
    ```sh
@@ -34,15 +34,33 @@ Na primeira checkout que contém estes arquivos, rode `sh scripts/install-hooks.
    git push origin --delete "task/$id"
    ```
 
-## Aprovação do CI
+## Aceite pré-PR e integração
 
-QA registra no PR pela conta do proprietário um comentário com primeira linha `QA: PASS <SHA completo>` ou `QA: BLOCKED <SHA completo>` e evidências nas linhas seguintes. CI aguarda os checks verdes e aplica `gh pr edit NUMERO --add-label ci-review`. Para repetir, remover e reaplicar a etiqueta. O workflow não executa código do PR; envia revisão por `github-actions[bot]` vinculada ao SHA. Não faz merge. Verificar `gh pr view NUMERO --json reviewDecision,mergeStateStatus,reviews` antes de integrar. Se o GitHub não contabilizar o bot, exigir outro revisor autorizado.
+Somente QA registra o resultado no commit publicado. Usar `failure` se bloqueado e `success` exclusivamente após PASS. QA e CI compartilham a conta local; o GitHub exige o status no SHA, mas a autoria por agente e a ordem de abertura são controladas pelo processo local.
 
-QA e CI locais compartilham a conta do proprietário. A separação dos agentes é operacional; o GitHub distingue a identidade do bot, não a autoria de cada agente local. A permissão de aprovação vale para todos os workflows do repositório com `pull-requests: write`. Revisar alterações de workflows antes de autorizar.
+```sh
+gh api -X POST "repos/{owner}/{repo}/statuses/$(git rev-parse HEAD)" \
+  -f context='Zelo QA' -f state="${resultado:?success ou failure}" -f description="${resumo:?Resumo do QA}"
+```
+
+CI executa com `set -e` e o SHA completo recebido do QA. Conferir o parecer antes de abrir e repetir as verificações antes de integrar:
+
+```sh
+git fetch origin
+test -z "$(git status --porcelain)"
+git merge-base --is-ancestor origin/main HEAD
+test "$(git rev-parse HEAD)" = "${sha:?SHA aprovado}"
+test "$(git rev-parse '@{u}')" = "$sha"
+gh api "repos/{owner}/{repo}/commits/$sha/status" --jq '.statuses[] | select(.context=="Zelo QA") | .state' | grep -qx success
+gh pr create --base main --head "$(git branch --show-current)" --title "$titulo" --body "$evidencias"
+gh pr checks --watch
+test "$(gh pr view --json mergeStateStatus --jq .mergeStateStatus)" = CLEAN
+gh pr merge --merge --match-head-commit "$sha"
+```
 
 ## Gates em ambas as rodadas
 
 - Sempre: `git diff --check origin/main...HEAD`, escopo, aceite, segredos e status limpo. Z000 sem remoto usa `main` local, valida JSON, modelos, links, sintaxe shell e cenários positivos/negativos dos hooks. Registrar pendência de revalidação remota.
 - Desde Z001: `./gradlew :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`. Compilação Kotlin é o typecheck. Executar também os demais linters configurados. Não suprimir falhas.
 - UI, integração ou política: `./gradlew :app:connectedDebugAndroidTest` em emulador isolado e cenários da task no dispositivo aplicável. Sem aparelho exigido ou teste relevante, marcar BLOCKED. Não provisionar nem apagar aparelho pessoal sem autorização.
-- CI repete gates automatizados no PR e verifica evidências manuais. Sem PR aprovado não existe integração, nem para correções urgentes.
+- CI repete gates automatizados no PR e verifica evidências manuais. Sem aceite prévio do QA e PR verde não existe integração, nem para correções urgentes.

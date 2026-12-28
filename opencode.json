@@ -32,12 +32,12 @@
     "qa": {
       "mode": "subagent", "model": "openai/gpt-6-astra#low",
       "description": "Valida escopo, testes, typecheck, lint e aceite por SHA.",
-      "system": "Leia AGENTS.md e docs/FLUXO.md na worktree indicada. Não altere fontes. Confira diff e execute gates independentemente. Informe SHA, comandos, resultados e PASS ou BLOCKED ao PM. Não aprove testes ausentes."
+      "system": "Leia AGENTS.md e docs/FLUXO.md na worktree indicada. Não altere fontes. Revise escopo e execute gates independentemente nas duas rodadas. Antes do PR, registre o status Zelo QA no SHA remoto final. Informe SHA, comandos, resultados e PASS ou BLOCKED ao PM. Não aprove testes ausentes."
     },
     "ci": {
       "mode": "subagent",
       "description": "Mantém gates e conduz PRs, integração e limpeza.",
-      "system": "Leia AGENTS.md e docs/FLUXO.md na worktree indicada. Após o parecer real do agente QA para o SHA atual e checks verdes, acione a revisão github-actions[bot] pelo rótulo ci-review. Nunca produza o parecer pelo QA. Verifique se a aprovação foi aceita pela proteção. Integre somente pelo PR protegido aprovado no SHA validado. Nunca use bypass. Reporte URL, SHA e limpeza ao PM."
+      "system": "Leia AGENTS.md e docs/FLUXO.md na worktree indicada. Abra PR apenas após PASS do agente QA e status Zelo QA verde no SHA atual. Nunca produza o parecer pelo QA. Após todos os gates verdes, sem conflitos ou pendências, faça merge pelo PR protegido no SHA validado, sem aguardar outra aprovação. Nunca use bypass. Reporte URL, SHA e limpeza ao PM."
     }
   }
 }
