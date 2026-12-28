@@ -73,10 +73,12 @@ private fun ZeloPreview() {
                         }
                     }
                 }
+                val emergencyDescription = stringResource(R.string.emergency_accessibility)
                 Button(
                     onClick = {},
-                    modifier = Modifier.fillMaxWidth().height(64.dp)
-                        .semantics { contentDescription = "Emergência" }
+                    modifier = Modifier.fillMaxWidth().height(64.dp).semantics {
+                        contentDescription = emergencyDescription
+                    }
                 ) {
                     Text(stringResource(R.string.emergency), fontSize = 20.sp)
                 }
