@@ -1,0 +1,97 @@
+name: Zelo
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: zelo-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bootstrap:
+    name: Zelo bootstrap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validar planejamento, agentes e hooks
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
+            git diff --check "${{ github.event.pull_request.base.sha }}"...HEAD
+          else
+            git diff --check HEAD^...HEAD
+          fi
+          jq -e '.default_agent == "pm" and (.agents | keys == ["ci","dev1","dev2","dev3","dev4","pm","qa"])' opencode.json
+          for doc in AGENTS.md docs/{DESIGN,FLUXO,PLANO}.md; do test -s "$doc"; done
+          sh -n scripts/install-hooks.sh
+          sh -n .githooks/guard
+          sh scripts/install-hooks.sh
+          repo_root="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+          mkdir -p "$repo_root/.worktrees"
+          git worktree add -b task/Z998 "$repo_root/.worktrees/wrong" HEAD
+          if git -C "$repo_root/.worktrees/wrong" hook run pre-commit; then
+            echo "::error::pre-commit aceitou worktree incompatível; esperado bloqueio"
+            exit 1
+          else
+            echo "PASS: pre-commit bloqueou worktree incompatível (caso negativo)"
+          fi
+          git worktree remove "$repo_root/.worktrees/wrong"
+          git worktree add -b task/Z999 "$repo_root/.worktrees/Z999" HEAD
+          git -C "$repo_root/.worktrees/Z999" hook run pre-commit
+          echo "PASS: pre-commit aceitou worktree task/Z999 (caso positivo)"
+          guard="$(git config core.hooksPath)/pre-push"
+          if printf 'HEAD x refs/heads/main y\n' | "$guard"; then
+            echo "::error::pre-push aceitou push para main; esperado bloqueio"
+            exit 1
+          else
+            echo "PASS: pre-push bloqueou refs/heads/main (caso negativo)"
+          fi
+          printf 'HEAD x refs/heads/task/Z999 y\n' | "$guard"
+          echo "PASS: pre-push aceitou refs/heads/task/Z999 (caso positivo)"
+          git worktree remove "$repo_root/.worktrees/Z999"
+  android:
+    name: Android gates (API ${{ matrix.api-level }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [31, 35]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Instalar SDK fixado
+        run: |
+          sdkmanager "platforms;android-31" "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-${{ matrix.api-level }};google_apis;x86_64"
+      - name: Executar gates Android
+        run: ./gradlew --no-daemon --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Executar testes no emulador API ${{ matrix.api-level }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: ./gradlew --no-daemon --stacktrace :app:connectedDebugAndroidTest
+      - name: Publicar relatórios
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-reports-api-${{ matrix.api-level }}
+          if-no-files-found: warn
+          path: |
+            app/build/reports/**
+            app/build/outputs/androidTest-results/**
+            app/build/test-results/**
