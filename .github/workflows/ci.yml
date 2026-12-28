@@ -30,6 +30,8 @@ jobs:
           for script in .opencode/skills/zelo-pr/scripts/*.sh; do bash -n "$script"; done
           for doc in AGENTS.md docs/{DESIGN,FLUXO,PLANO}.md; do test -s "$doc"; done
           sh -n scripts/install-hooks.sh
+          bash -n scripts/run-android-tests.sh scripts/test-run-android-tests.sh
+          scripts/test-run-android-tests.sh
           sh -n .githooks/guard
           jq -e '.default_agent == "pm" and ((.agents | keys) == ["dev1","dev2","dev3","dev4","pm","qa"] or (.agents | keys) == ["ci","dev1","dev2","dev3","dev4","pm","qa"]) and ((.agents.qa.system // "") | contains("zelo-pr"))' opencode.json
           jq -e '.default_agent == "pm" and ((.agents | keys) == ["dev1","dev2","dev3","dev4","pm","qa"] or (.agents | keys) == ["ci","dev1","dev2","dev3","dev4","pm","qa"]) and ((.agents.qa.system // "") | contains("zelo-pr"))' <(jq '.agents += {"ci":{}}' opencode.json)
@@ -68,6 +70,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         api-level: [31, 35]
     steps:
@@ -115,8 +118,11 @@ jobs:
             require_revision "system-images;android-35;google_apis;x86_64" "9"
           fi
       - name: Executar gates Android
-        run: ./gradlew --no-daemon --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Executar testes no emulador API ${{ matrix.api-level }}
+        env:
+          ANDROID_CMDLINE_TOOLS: latest
+          ZELO_RUN_ROOT: ${{ runner.temp }}/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: scripts/run-android-tests.sh "${{ matrix.api-level }}" --stacktrace
       - name: Publicar relatórios
         if: always()
@@ -128,3 +134,4 @@ jobs:
             app/build/reports/**
             app/build/outputs/androidTest-results/**
             app/build/test-results/**
+            ${{ runner.temp }}/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}/

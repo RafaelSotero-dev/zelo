@@ -51,17 +51,35 @@ artefatos separados por API, inclusive quando algum gate falha.
 
 ## Emulador temporário e limpeza
 
-`scripts/run-android-tests.sh 31|35` é o executor local e do job Android. Cada
-execução escolhe nome/porta próprios, cria AVD em `$TMPDIR` e instala o hook
-EXIT/INT/TERM antes de iniciar ferramentas. O hook encerra apenas o PID do
-emulador criado, remove somente o AVD nomeado e diretório temporário daquela
-execução, preserva o código original de teste e transforma sucesso em falha se
-a limpeza falhar. Não encerra o servidor ADB, não toca SDK/cache compartilhado,
-AVDs externos, dispositivos externos nem relatórios. Execuções paralelas são
-desaconselhadas: use uma por vez devido à memória e à porta reservada.
+`scripts/run-android-tests.sh 31|35` é o executor local e do job Android. O
+bootstrap executa `scripts/test-run-android-tests.sh`, que usa ferramentas
+mockadas para cobrir sucesso, falha Gradle/boot, INT/TERM repetidos durante
+teste, processo que ignora TERM, falha de cleanup, preservação de exit codes e
+fixture externa intacta. O local usa `ANDROID_CMDLINE_TOOLS=12.0`; o workflow usa a revisão fornecida pelo
+setup-android fixado (12266719), sob `cmdline-tools/latest`. O executor reserva
+porta TCP própria do servidor ADB e porta console par do emulador entre
+5554–5680 (ADB do emulador na porta seguinte); falha se uma porta estiver
+ocupada em vez de conectar ao daemon pré-existente. Ele
+inicia ADB `nodaemon` e o emulador em grupos de processo próprios. Gradle/UTP
+herda `ANDROID_ADB_SERVER_PORT`, `ADB_SERVER_SOCKET` e `ANDROID_SERIAL`, portanto
+usa o servidor privado, sem encerrar nem consultar o ADB padrão. O executor
+valida via `ss` que o PID ADB próprio escuta na porta selecionada. A porta desse
+servidor é uma porta TCP privada calculada por execução; a porta console do
+emulador é par na faixa suportada 5554–5680, com ADB do emulador na seguinte.
 
-SIGKILL, queda de host ou desligamento abrupto não executam traps. Após esse
-caso, confirme primeiro que a execução proprietária terminou; remova apenas
-`$TMPDIR/zelo-android.*` e o AVD temporário identificado pelo nome `zelo-*`
-da execução, nunca AVDs de usuário. O GitHub usa o mesmo executor e coleta
-artefatos com `always()`, após o trap. Não se alega limpeza em queda/SIGKILL.
+Cada invocação cria raiz exclusiva `ZELO_RUN_ROOT` (ou `$TMPDIR/zelo-*`),
+com arquivo OWNER e permissões privadas; AVD fica sob essa raiz. EXIT/INT/TERM
+termina apenas grupos próprios, tenta TERM e depois KILL com espera limitada,
+e remove AVD apenas após validar posse. Logs Gradle, emulator, ADB e avdmanager
+permanecem acessíveis no caminho `run=... artifacts=...` impresso pelo executor;
+workflow os inclui no artifact `android-reports-api-*`. Exit code de teste/sinal
+é preservado; se o teste passou, falha de cleanup vira erro. SIGKILL/queda não
+executam traps: após confirmar que os processos da execução terminaram, confira
+o arquivo OWNER e remova somente `$root/avd`; preserve logs e relatórios. Não
+apague SDK/cache, AVD externo ou dispositivos. Rodar um AVD de cada vez por
+pressão de memória.
+
+O teste `returningFromSystemHomeReopensSamePreview` envia Home ao sistema,
+aguarda a Activity sair de STARTED e relança o pacote, então verifica textos
+visíveis. Isso demonstra saída via Home e reabertura da Activity por intent; não
+testa Zelo como launcher padrão, persistência de perfil nem aceite U1.

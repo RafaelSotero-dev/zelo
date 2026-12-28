@@ -10,7 +10,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
-import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
 
@@ -39,7 +38,11 @@ class PreviewLaunchTest {
         instrumentation.uiAutomation.injectInputEvent(
             KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_HOME), true
         )
-        SystemClock.sleep(500)
+        composeRule.waitUntil(5_000) {
+            !composeRule.activity.lifecycle.currentState.isAtLeast(
+                androidx.lifecycle.Lifecycle.State.STARTED
+            )
+        }
         val context = instrumentation.targetContext
         context.startActivity(
             context.packageManager.getLaunchIntentForPackage(context.packageName)!!
