@@ -9,6 +9,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import android.app.admin.DevicePolicyManager
+import android.content.Intent
+import android.os.SystemClock
+import android.view.KeyEvent
+import androidx.test.platform.app.InstrumentationRegistry
 
 @RunWith(AndroidJUnit4::class)
 class PreviewLaunchTest {
@@ -23,5 +27,26 @@ class PreviewLaunchTest {
         composeRule.activity.getSystemService(DevicePolicyManager::class.java).also { manager ->
             assertFalse(manager.isDeviceOwnerApp(composeRule.activity.packageName))
         }
+    }
+
+    @Test
+    fun returningFromSystemHomeReopensSamePreview() {
+        composeRule.onNodeWithText("Telefone").assertIsDisplayed()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.uiAutomation.injectInputEvent(
+            KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HOME), true
+        )
+        instrumentation.uiAutomation.injectInputEvent(
+            KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_HOME), true
+        )
+        SystemClock.sleep(500)
+        val context = instrumentation.targetContext
+        context.startActivity(
+            context.packageManager.getLaunchIntentForPackage(context.packageName)!!
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Telefone").assertIsDisplayed()
+        composeRule.onNodeWithText("WhatsApp").assertIsDisplayed()
     }
 }

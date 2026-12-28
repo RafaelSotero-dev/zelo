@@ -48,3 +48,20 @@ deixar a task em estado vermelho ou com QA desatualizado.
 
 Os relatórios de lint, testes unitários e instrumentados são publicados como
 artefatos separados por API, inclusive quando algum gate falha.
+
+## Emulador temporário e limpeza
+
+`scripts/run-android-tests.sh 31|35` é o executor local e do job Android. Cada
+execução escolhe nome/porta próprios, cria AVD em `$TMPDIR` e instala o hook
+EXIT/INT/TERM antes de iniciar ferramentas. O hook encerra apenas o PID do
+emulador criado, remove somente o AVD nomeado e diretório temporário daquela
+execução, preserva o código original de teste e transforma sucesso em falha se
+a limpeza falhar. Não encerra o servidor ADB, não toca SDK/cache compartilhado,
+AVDs externos, dispositivos externos nem relatórios. Execuções paralelas são
+desaconselhadas: use uma por vez devido à memória e à porta reservada.
+
+SIGKILL, queda de host ou desligamento abrupto não executam traps. Após esse
+caso, confirme primeiro que a execução proprietária terminou; remova apenas
+`$TMPDIR/zelo-android.*` e o AVD temporário identificado pelo nome `zelo-*`
+da execução, nunca AVDs de usuário. O GitHub usa o mesmo executor e coleta
+artefatos com `always()`, após o trap. Não se alega limpeza em queda/SIGKILL.
