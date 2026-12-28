@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+deny() {
+  echo "Zelo: $1" >&2
+  exit 1
+}
+if [ "${0##*/}" = pre-push ]; then
+  while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$remote_ref" != refs/heads/main ] || deny "main aceita somente PRs."
+  done
+  exit 0
+fi
+branch=$(git symbolic-ref -q --short HEAD) || deny "HEAD destacado."
+case "$branch" in
+  task/Z[0-9][0-9][0-9]) ;;
+  *) deny "Use uma branch task/ZNNN em worktree exclusiva." ;;
+esac
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+root=$(git rev-parse --show-toplevel)
+[ "$(git rev-parse --absolute-git-dir)" != "$common" ] || deny "Checkout principal."
+[ "$root" = "${common%/.git}/.worktrees/${branch#task/}" ] ||
+  deny "Worktree incompatível com $branch."
