@@ -1,8 +1,9 @@
 # Pipeline e aceitação da CI
 
-O workflow `.github/workflows/ci.yml` publica contextos estáveis `Zelo bootstrap`,
-`Android gates (API 31)` e `Android gates (API 35)`. A toolchain usa Temurin
-17.0.13+11, command-line tools 12266719, Gradle Wrapper 8.9 com checksum,
+O aceite de PR requer quatro contextos: status `Zelo QA`, job `Zelo bootstrap`,
+job `Android gates (API 31)` e job `Android gates (API 35)`. O workflow
+`.github/workflows/ci.yml` publica os três jobs; QA publica seu status separado.
+A toolchain usa Temurin 17.0.13+11, command-line tools 12266719, Gradle Wrapper 8.9 com checksum,
 Android Gradle Plugin 8.7.3, Kotlin 2.0.21, compile SDK 35/build tools 35.0.0
 e imagens Google APIs x86_64. O job instala
 somente o canal estável e valida as revisões do SDK instaladas (plataformas 31
@@ -10,26 +11,38 @@ rev. 1 e 35 rev. 2, emulator 37.3.10, platform-tools 37.0.3, imagens API 31
 rev. 14 e API 35 rev. 9). Mudança de revisão estável exige atualização explícita
 dos valores e nova validação da matriz.
 
-## Pendências de habilitação remota
+## Sequência local e pré-PR
 
-Antes de Z002 abrir PR, QA deve aprovar o SHA final. Na consulta de proteção de
-`main` feita durante esta correção, só `Zelo bootstrap` e `Zelo QA` constavam
-como obrigatórios. Não alterar proteção enquanto os novos contextos ainda não
-existirem. Após o primeiro PR publicar e completar as duas execuções Android,
-CI/PM com permissão de administração deve incluir ambos os contextos Android
-nos required status checks, preservando `Zelo bootstrap`, `Zelo QA`, a exigência
-de branch atualizada e as demais regras. Conferir a configuração remota de novo
-antes de merge; não usar bypass.
+QA pode aprovar o pré-PR após revisão local e reprodução dos gates e cenários de
+hooks. Antes da abertura do PR, QA repete os gates no SHA publicado e publica
+`Zelo QA=success` nesse SHA. Qualquer commit posterior invalida a aprovação:
+QA deve revisar o novo SHA e publicar novo status antes de CI prosseguir.
+
+## Habilitação de branch protection
+
+Na consulta remota desta revisão, `main` ainda exigia apenas `Zelo bootstrap` e
+`Zelo QA`. O SHA local ainda não foi publicado (GitHub não encontrou check runs
+para ele) e a última execução remota examinada só publicou `Zelo bootstrap`;
+portanto, os dois contextos Android ainda não apareceram e não foram adicionados.
+Depois que o primeiro PR tiver produzido ambos os contextos, PM/CI deve confirmar
+permissão e método seguro com o administrador antes de atualizar **somente**
+required status checks. Preservar `Zelo bootstrap`, `Zelo QA`, strict/up-to-date
+e todas as demais regras. Verificar a regra remota resultante antes de merge.
+Não alterar a proteção antes de os contextos existirem e não usar bypass. A
+alteração da proteção requer ação/autorização do PM com acesso administrativo.
 
 ## Demonstração de bloqueio e recuperação
 
-Ainda não há evidência remota de falha bloqueante nem de PR verde. Após PR criado
-com o SHA aprovado, CI deve testar o gate em uma mudança temporária no próprio
-PR que faça somente `Android gates (API 31)` falhar de forma deliberada. Confirmar
-que o contexto fica vermelho e que a proteção bloqueia o merge. Reverter essa
-falha em um commit corretivo, publicar, pedir ao QA nova validação do novo SHA e
-esperar os três checks obrigatórios verdes. Não integrar nem encerrar o trabalho
-com a mudança negativa aplicada ou com QA desatualizado.
+Ainda não existe evidência remota de PR verde nem de falha bloqueante. Após QA
+aprovar o SHA publicado, CI abre o PR. Primeiro registrar um run verde dos três
+jobs do workflow e confirmar o quarto contexto `Zelo QA` no SHA aprovado. Em
+seguida, criar no mesmo PR um commit temporário e controlado que faça somente
+`Android gates (API 31)` falhar deliberadamente. Verificar que o check requerido
+fica vermelho e que o merge fica bloqueado; não fazer merge. Corrigir/reverter
+com um novo commit sem force push. O SHA mudou: QA repete a revisão e os gates e
+publica `Zelo QA=success` no novo SHA. CI confirma que o PR voltou a verde nos
+quatro contextos, sem conflitos ou pendências, antes de qualquer merge. Não
+deixar a task em estado vermelho ou com QA desatualizado.
 
 Os relatórios de lint, testes unitários e instrumentados são publicados como
 artefatos separados por API, inclusive quando algum gate falha.
