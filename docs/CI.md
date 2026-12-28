@@ -14,9 +14,10 @@ dos valores e nova validação da matriz.
 ## Sequência local e pré-PR
 
 QA pode aprovar o pré-PR após revisão local e reprodução dos gates e cenários de
-hooks. Antes da abertura do PR, QA repete os gates no SHA publicado e publica
-`Zelo QA=success` nesse SHA. Qualquer commit posterior invalida a aprovação:
-QA deve revisar o novo SHA e publicar novo status antes de CI prosseguir.
+hooks. Após as duas rodadas e o aceite no SHA final publicado, QA usa a skill
+`zelo-pr` para abrir ou retomar o PR, verificar os gates, integrar e limpar a
+worktree. Qualquer commit posterior invalida a aprovação: QA deve revisar o novo
+SHA e repetir os gates antes de prosseguir.
 
 ## Habilitação de branch protection
 
@@ -34,7 +35,8 @@ alteração da proteção requer ação/autorização do PM com acesso administr
 ## Demonstração de bloqueio e recuperação
 
 Ainda não existe evidência remota de PR verde nem de falha bloqueante. Após QA
-aprovar o SHA publicado, CI abre o PR. Primeiro registrar um run verde dos três
+aprovar o SHA publicado, QA usa a skill `zelo-pr` para abrir/retomar o PR.
+Primeiro registrar um run verde dos três
 jobs do workflow e confirmar o quarto contexto `Zelo QA` no SHA aprovado. Em
 seguida, criar no mesmo PR um commit temporário e controlado que faça somente
 `Android gates (API 31)` falhar deliberadamente. Verificar que o check requerido
