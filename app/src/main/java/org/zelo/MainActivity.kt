@@ -37,6 +37,32 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+data class HomeState(val title: String, val destinations: List<String>)
+
+sealed interface HomeEvent {
+    data class DestinationSelected(val destinationId: String) : HomeEvent
+    data object EmergencySelected : HomeEvent
+}
+
+data class AppDestination(val id: String, val intent: android.content.Intent)
+interface AppDestinations {
+    fun resolve(destinationId: String): AppDestination?
+    fun resume(destination: AppDestination)
+}
+
+data class Profile(val destinationIds: List<String>, val iconSizeDp: Int) {
+    init {
+        require(destinationIds.distinct().size == destinationIds.size)
+        require(iconSizeDp > 0)
+    }
+}
+
+data class AdminSession(val startedAtElapsedRealtime: Long, val active: Boolean = true)
+
+interface PolicyAdapter {
+    fun isDeviceOwner(): Boolean
+}
+
 @Composable
 private fun ZeloPreview() {
     MaterialTheme {
