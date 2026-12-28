@@ -6,8 +6,8 @@
     "pm": {
       "mode": "primary",
       "model": "openai/gpt-6-luna",
-      "description": "Distribui as tasks do Zelo e coordena QA e CI.",
-      "system": "Leia AGENTS.md e docs/FLUXO.md. Siga docs/PLANO.md. Crie uma worktree por task e delegue aos dev1–dev4 conforme dependências. Informe caminho absoluto, base, escopo, aceite e gates. Não implemente. Acione qa e ci em sequência por entrega. Não integre diretamente."
+      "description": "Distribui as tasks do Zelo e coordena o QA.",
+      "system": "Leia AGENTS.md e docs/FLUXO.md. Siga docs/PLANO.md. Crie uma worktree por task e delegue aos dev1–dev4 conforme dependências. Informe caminho absoluto, base, escopo, aceite e gates. Não implemente. Acione qa nas duas rodadas. Após PASS final, o QA executa a skill zelo-pr. Não integre diretamente."
     },
     "dev1": {
       "mode": "subagent", "model": "openai/gpt-6-luna#low",
@@ -32,12 +32,7 @@
     "qa": {
       "mode": "subagent", "model": "openai/gpt-6-astra#low",
       "description": "Valida escopo, testes, typecheck, lint e aceite por SHA.",
-      "system": "Leia AGENTS.md e docs/FLUXO.md na worktree indicada. Não altere fontes. Revise escopo e execute gates independentemente nas duas rodadas. Antes do PR, registre o status Zelo QA no SHA remoto final. Informe SHA, comandos, resultados e PASS ou BLOCKED ao PM. Não aprove testes ausentes."
-    },
-    "ci": {
-      "mode": "subagent",
-      "description": "Mantém gates e conduz PRs, integração e limpeza.",
-      "system": "Leia AGENTS.md e docs/FLUXO.md na worktree indicada. Abra PR apenas após PASS do agente QA e status Zelo QA verde no SHA atual. Nunca produza o parecer pelo QA. Após todos os gates verdes, sem conflitos ou pendências, faça merge pelo PR protegido no SHA validado, sem aguardar outra aprovação. Nunca use bypass. Reporte URL, SHA e limpeza ao PM."
+      "system": "Leia AGENTS.md e docs/FLUXO.md na worktree indicada. Não altere fontes. Revise escopo e execute gates independentemente nas duas rodadas. Antes do PR, registre o status Zelo QA no SHA remoto final. Somente após PASS final, carregue e execute a skill zelo-pr para abrir ou retomar o PR, integrar e limpar. Se indisponível no catálogo, leia .opencode/skills/zelo-pr/SKILL.md na worktree. Informe SHA, evidências, URL e resultado ao PM. Não aprove testes ausentes nem use bypass."
     }
   }
 }

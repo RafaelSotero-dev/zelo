@@ -1,3 +1,4 @@
 
 .gradle/
+/.worktrees/
 app/build/
