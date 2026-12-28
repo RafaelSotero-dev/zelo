@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Zelo</string>
+    <string name="preview_title">Prévia do Zelo</string>
+    <string name="preview_description">Esta prévia não ativa bloqueios nem exige privilégios.</string>
+    <string name="phone">Telefone</string>
+    <string name="whatsapp">WhatsApp</string>
+    <string name="youtube">YouTube</string>
+    <string name="camera">Câmera</string>
+    <string name="gallery">Galeria</string>
+    <string name="messages">Mensagens</string>
+    <string name="emergency">Emergência</string>
+    <string name="emergency_accessibility">Emergência</string>
+</resources>
