@@ -21,7 +21,7 @@ Objetivo: tornar um Android simples de usar para idosos e pessoas que precisam d
 
 ## Requisitos não funcionais
 
-- N1: Kotlin, Android 12+ (API 31), homologar API 35 e POCO C65 HyperOS 2.0.209.0.VGPMIXM. Sem root, servidor, ROM personalizada ou serviço de acessibilidade para bloqueio.
+- N1: Kotlin, Android 12+ (API 31), target/homologação baseline API 35. Comprovar critérios funcionais em emuladores isolados nas APIs relevantes, incluindo no mínimo API 31 e API 35 nos gates do plano. Não presumir pacotes/componentes OEM; não prometer cobertura de peculiaridades OEM ou universalidade de hardware. Sem root, servidor, ROM personalizada ou serviço de acessibilidade para bloqueio.
 - N2: pt-BR em recursos traduzíveis; TalkBack, contraste de texto ≥ 4,5:1, alvos ≥ 56 dp, fonte a 200% sem perder ações.
 - N3: gestão offline, permissões mínimas, sem telemetria, PIN em claro, dados pessoais nos logs ou segredos versionados.
 - N4: falhas de configuração não podem prender o usuário sem recuperação. Testar reboot, atualização e perda de apps antes de liberar.
