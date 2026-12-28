@@ -54,8 +54,9 @@ artefatos separados por API, inclusive quando algum gate falha.
 `scripts/run-android-tests.sh 31|35` é o executor local e do job Android. O
 bootstrap executa `scripts/test-run-android-tests.sh`, que usa ferramentas
 mockadas para cobrir sucesso, falha Gradle/boot, INT/TERM repetidos durante
-teste, processo que ignora TERM, falha de cleanup, preservação de exit codes e
-fixture externa intacta. O local usa `ANDROID_CMDLINE_TOOLS=12.0`; o workflow usa a revisão fornecida pelo
+teste, processo que ignora TERM, descendente persistente após saída do líder,
+falha de cleanup, preservação de exit codes e processo externo intacto. O local
+usa `ANDROID_CMDLINE_TOOLS=12.0`; o workflow usa a revisão fornecida pelo
 setup-android fixado (12266719), sob `cmdline-tools/latest`. O executor reserva
 porta TCP própria do servidor ADB e porta console par do emulador entre
 5554–5680 (ADB do emulador na porta seguinte); falha se uma porta estiver

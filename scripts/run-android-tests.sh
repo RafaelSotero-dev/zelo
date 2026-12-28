@@ -42,20 +42,21 @@ server_owns_port() {
   [[ "$sockets" == *"pid=$adb_pid,"* ]]
 }
 stop_group() {
-  local pid=$1 label=$2 failed=0
-  [[ -n "$pid" ]] || return 0
-  if kill -0 "$pid" 2>/dev/null; then
-    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || failed=1
+  local pgid=$1 label=$2 failed=0
+  [[ -n "$pgid" ]] || return 0
+  # The dedicated session/group remains ours after its leader exits.
+  if kill -0 -- "-$pgid" 2>/dev/null; then
+    kill -TERM -- "-$pgid" 2>/dev/null || failed=1
     for _ in {1..30}; do
-      kill -0 "$pid" 2>/dev/null || break
+      kill -0 -- "-$pgid" 2>/dev/null || break
       sleep .1
     done
-    if kill -0 "$pid" 2>/dev/null; then
-      kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || failed=1
+    if kill -0 -- "-$pgid" 2>/dev/null; then
+      kill -KILL -- "-$pgid" 2>/dev/null || failed=1
     fi
   fi
   # Do not wait here: a pathological child can keep wait blocked after KILL.
-  (( failed == 0 )) || echo "cleanup: failed to stop owned $label pid=$pid" >&2
+  (( failed == 0 )) || echo "cleanup: failed to stop owned $label process group=$pgid" >&2
   return "$failed"
 }
 cleanup() {
@@ -114,8 +115,7 @@ gradle="${ZELO_GRADLE:-./gradlew}"
 setsid "$gradle" --no-daemon -Pkotlin.compiler.execution.strategy=in-process "$@" :app:connectedDebugAndroidTest >"$root/gradle.log" 2>&1 &
 gradle_pid=$!
 wait "$gradle_pid"; rc=$?
-# The child has exited; cleanup need not signal it again.
-gradle_pid=""
+# Retain its PGID: descendants can outlive the Gradle leader.
 cat "$root/gradle.log"
 if [[ -d app/build/outputs/androidTest-results ]]; then
   cp -a app/build/outputs/androidTest-results "$root/" || {
