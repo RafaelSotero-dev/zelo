@@ -34,6 +34,12 @@ Na primeira checkout que contém estes arquivos, rode `sh scripts/install-hooks.
    git push origin --delete "task/$id"
    ```
 
+## Aprovação do CI
+
+QA registra no PR pela conta do proprietário um comentário com primeira linha `QA: PASS <SHA completo>` ou `QA: BLOCKED <SHA completo>` e evidências nas linhas seguintes. CI aguarda os checks verdes e aplica `gh pr edit NUMERO --add-label ci-review`. Para repetir, remover e reaplicar a etiqueta. O workflow não executa código do PR; envia revisão por `github-actions[bot]` vinculada ao SHA. Não faz merge. Verificar `gh pr view NUMERO --json reviewDecision,mergeStateStatus,reviews` antes de integrar. Se o GitHub não contabilizar o bot, exigir outro revisor autorizado.
+
+QA e CI locais compartilham a conta do proprietário. A separação dos agentes é operacional; o GitHub distingue a identidade do bot, não a autoria de cada agente local. A permissão de aprovação vale para todos os workflows do repositório com `pull-requests: write`. Revisar alterações de workflows antes de autorizar.
+
 ## Gates em ambas as rodadas
 
 - Sempre: `git diff --check origin/main...HEAD`, escopo, aceite, segredos e status limpo. Z000 sem remoto usa `main` local, valida JSON, modelos, links, sintaxe shell e cenários positivos/negativos dos hooks. Registrar pendência de revalidação remota.

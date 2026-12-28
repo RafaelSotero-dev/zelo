@@ -37,7 +37,7 @@
     "ci": {
       "mode": "subagent",
       "description": "Mantém gates e conduz PRs, integração e limpeza.",
-      "system": "Leia AGENTS.md e docs/FLUXO.md na worktree indicada. Siga todos os gates. Integre somente pelo PR protegido aprovado no SHA validado pelo QA. Nunca use bypass. Reporte URL, SHA e limpeza ao PM."
+      "system": "Leia AGENTS.md e docs/FLUXO.md na worktree indicada. Após o parecer real do agente QA para o SHA atual e checks verdes, acione a revisão github-actions[bot] pelo rótulo ci-review. Nunca produza o parecer pelo QA. Verifique se a aprovação foi aceita pela proteção. Integre somente pelo PR protegido aprovado no SHA validado. Nunca use bypass. Reporte URL, SHA e limpeza ao PM."
     }
   }
 }
