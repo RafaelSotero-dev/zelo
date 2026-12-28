@@ -5,6 +5,9 @@ sha=${2:?SHA aprovado}
 [[ $number =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]]
 [[ $(git branch --show-current) == main && $PWD == "$(git rev-parse --show-toplevel)" ]]
 [[ -z $(git status --porcelain) ]]
+expected='^(https://github.com/|git@github.com:)RafaelSotero-dev/zelo(\.git)?$'
+[[ $(git remote get-url --all origin) =~ $expected && $(git remote get-url --push --all origin) =~ $expected ]] ||
+  { echo 'Zelo: origin de leitura ou escrita inesperado' >&2; exit 1; }
 branch=$(gh pr view "$number" -R RafaelSotero-dev/zelo --json state,baseRefName,headRefName,headRefOid,isCrossRepository |
   jq -er --arg sha "$sha" 'select(.state=="MERGED" and .baseRefName=="main" and .headRefOid==$sha and (.isCrossRepository|not)) | .headRefName')
 [[ $branch =~ ^task/Z[0-9]{3}$ ]]
