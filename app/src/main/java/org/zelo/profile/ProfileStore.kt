@@ -13,7 +13,7 @@ import org.zelo.Profile
 private val Context.profileDataStore by preferencesDataStore(name = "profile")
 
 /**
- * Stores only validated profiles. IDs are encoded as JSON so arbitrary app identifiers are
+ * Stores only validated profiles. IDs use length-prefixed encoding so arbitrary app identifiers are
  * preserved without delimiter ambiguity. A malformed persisted profile is surfaced, never
  * silently replaced with a default or partially published.
  */
