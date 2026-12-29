@@ -134,11 +134,6 @@ jobs:
             exit 1
           fi
           "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
-      - name: Falha temporária deliberada para demonstrar bloqueio
-        if: matrix.api-level == 31
-        run: |
-          echo "::error::Falha temporária deliberada Z002 para validar bloqueio do merge"
-          exit 1
       - name: Executar gates Android
         run: ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Executar testes no emulador API ${{ matrix.api-level }}
