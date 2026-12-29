@@ -1,0 +1,154 @@
+name: Zelo
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: zelo-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bootstrap:
+    name: Zelo bootstrap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validar planejamento, agentes e hooks
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
+            git diff --check "${{ github.event.pull_request.base.sha }}"...HEAD
+          else
+            git diff --check HEAD^...HEAD
+          fi
+          test -s .opencode/skills/zelo-pr/SKILL.md
+          for script in .opencode/skills/zelo-pr/scripts/*.sh; do bash -n "$script"; done
+          for doc in AGENTS.md docs/{DESIGN,FLUXO,PLANO}.md; do test -s "$doc"; done
+          sh -n scripts/install-hooks.sh
+          bash -n scripts/run-android-tests.sh scripts/test-run-android-tests.sh
+          scripts/test-run-android-tests.sh
+          sh -n .githooks/guard
+          jq -e '.default_agent == "pm" and ((.agents | keys) == ["dev1","dev2","dev3","dev4","pm","qa"] or (.agents | keys) == ["ci","dev1","dev2","dev3","dev4","pm","qa"]) and ((.agents.qa.system // "") | contains("zelo-pr"))' opencode.json
+          jq -e '.default_agent == "pm" and ((.agents | keys) == ["dev1","dev2","dev3","dev4","pm","qa"] or (.agents | keys) == ["ci","dev1","dev2","dev3","dev4","pm","qa"]) and ((.agents.qa.system // "") | contains("zelo-pr"))' <(jq '.agents += {"ci":{}}' opencode.json)
+          if jq -e '.default_agent == "pm" and ((.agents | keys) == ["dev1","dev2","dev3","dev4","pm","qa"] or (.agents | keys) == ["ci","dev1","dev2","dev3","dev4","pm","qa"]) and ((.agents.qa.system // "") | contains("zelo-pr"))' <(jq '.agents += {"unexpected":{}}' opencode.json); then
+            echo "::error::validação jq aceitou agente inesperado"
+            exit 1
+          else
+            echo "PASS: jq rejeitou agente inesperado"
+          fi
+          sh scripts/install-hooks.sh
+          repo_root="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+          mkdir -p "$repo_root/.worktrees"
+          git worktree add -b task/Z998 "$repo_root/.worktrees/wrong" HEAD
+          if git -C "$repo_root/.worktrees/wrong" hook run pre-commit; then
+            echo "::error::pre-commit aceitou worktree incompatível; esperado bloqueio"
+            exit 1
+          else
+            echo "PASS: pre-commit bloqueou worktree incompatível (caso negativo)"
+          fi
+          git worktree remove "$repo_root/.worktrees/wrong"
+          git worktree add -b task/Z999 "$repo_root/.worktrees/Z999" HEAD
+          git -C "$repo_root/.worktrees/Z999" hook run pre-commit
+          echo "PASS: pre-commit aceitou worktree task/Z999 (caso positivo)"
+          guard="$(git config core.hooksPath)/pre-push"
+          if printf 'HEAD x refs/heads/main y\n' | "$guard"; then
+            echo "::error::pre-push aceitou push para main; esperado bloqueio"
+            exit 1
+          else
+            echo "PASS: pre-push bloqueou refs/heads/main (caso negativo)"
+          fi
+          printf 'HEAD x refs/heads/task/Z999 y\n' | "$guard"
+          echo "PASS: pre-push aceitou refs/heads/task/Z999 (caso positivo)"
+          git worktree remove "$repo_root/.worktrees/Z999"
+  android:
+    name: Android gates (API ${{ matrix.api-level }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        api-level: [31, 35]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17.0.13+11'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          cmdline-tools-version: '12266719'
+          packages: platform-tools
+      - name: Instalar SDK fixado
+        run: |
+          sdkmanager --channel=0 --install "platforms;android-31" "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-${{ matrix.api-level }};google_apis;x86_64"
+          installed="$(sdkmanager --list_installed)"
+          require_revision() {
+            local package="$1" expected="$2" actual
+            actual="$(printf '%s\n' "$installed" | awk -F '|' -v package="$package" '
+              {
+                name=$1
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
+                if (name == package) {
+                  revision=$2
+                  gsub(/^[[:space:]]+|[[:space:]]+$/, "", revision)
+                  print revision
+                  exit
+                }
+              }')"
+            if [[ "$actual" != "$expected" ]]; then
+              echo "::error::SDK $package revision $actual; esperado $expected"
+              exit 1
+            fi
+          }
+          require_revision "platforms;android-31" "1"
+          require_revision "platforms;android-35" "2"
+          require_revision "build-tools;35.0.0" "35.0.0"
+          require_revision "platform-tools" "37.0.3"
+          require_revision "emulator" "37.3.10"
+          if [[ "${{ matrix.api-level }}" == 31 ]]; then
+            require_revision "system-images;android-31;google_apis;x86_64" "14"
+          else
+            require_revision "system-images;android-35;google_apis;x86_64" "9"
+          fi
+      - name: Preparar acesso ao KVM
+        run: |
+          set -euo pipefail
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::error::Este runner não expõe /dev/kvm; emulador acelerado indisponível"
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo "::error::Permissões do /dev/kvm não permitem leitura e escrita"
+            ls -l /dev/kvm
+            exit 1
+          fi
+          "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
+      - name: Executar gates Android
+        run: ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Executar testes no emulador API ${{ matrix.api-level }}
+        env:
+          ANDROID_CMDLINE_TOOLS: latest
+          ZELO_RUN_ROOT: ${{ runner.temp }}/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: scripts/run-android-tests.sh "${{ matrix.api-level }}" --stacktrace
+      - name: Publicar relatórios
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-reports-api-${{ matrix.api-level }}
+          if-no-files-found: warn
+          path: |
+            app/build/reports/**
+            app/build/outputs/androidTest-results/**
+            app/build/test-results/**
+            ${{ runner.temp }}/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}/

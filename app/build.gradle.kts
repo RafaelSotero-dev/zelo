@@ -7,6 +7,7 @@ plugins {
 android {
     namespace = "org.zelo"
     compileSdk = 35
+    buildToolsVersion = "35.0.0"
 
     defaultConfig {
         applicationId = "org.zelo"

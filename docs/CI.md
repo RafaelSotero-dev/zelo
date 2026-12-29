@@ -1,0 +1,86 @@
+# Pipeline e aceitação da CI
+
+O aceite de PR requer quatro contextos: status `Zelo QA`, job `Zelo bootstrap`,
+job `Android gates (API 31)` e job `Android gates (API 35)`. O workflow
+`.github/workflows/ci.yml` publica os três jobs; QA publica seu status separado.
+A toolchain usa Temurin 17.0.13+11, command-line tools 12266719, Gradle Wrapper 8.9 com checksum,
+Android Gradle Plugin 8.7.3, Kotlin 2.0.21, compile SDK 35/build tools 35.0.0
+e imagens Google APIs x86_64. O job instala
+somente o canal estável e valida as revisões do SDK instaladas (plataformas 31
+rev. 1 e 35 rev. 2, emulator 37.3.10, platform-tools 37.0.3, imagens API 31
+rev. 14 e API 35 rev. 9). Mudança de revisão estável exige atualização explícita
+dos valores e nova validação da matriz.
+
+## Sequência local e pré-PR
+
+QA pode aprovar o pré-PR após revisão local e reprodução dos gates e cenários de
+hooks. Após as duas rodadas e o aceite no SHA final publicado, QA usa a skill
+`zelo-pr` para abrir ou retomar o PR, verificar os gates, integrar e limpar a
+worktree. Qualquer commit posterior invalida a aprovação: QA deve revisar o novo
+SHA e repetir os gates antes de prosseguir.
+
+## Habilitação de branch protection
+
+Na consulta remota desta revisão, `main` ainda exigia apenas `Zelo bootstrap` e
+`Zelo QA`. O SHA local ainda não foi publicado (GitHub não encontrou check runs
+para ele) e a última execução remota examinada só publicou `Zelo bootstrap`;
+portanto, os dois contextos Android ainda não apareceram e não foram adicionados.
+Depois que o primeiro PR tiver produzido ambos os contextos, PM/CI deve confirmar
+permissão e método seguro com o administrador antes de atualizar **somente**
+required status checks. Preservar `Zelo bootstrap`, `Zelo QA`, strict/up-to-date
+e todas as demais regras. Verificar a regra remota resultante antes de merge.
+Não alterar a proteção antes de os contextos existirem e não usar bypass. A
+alteração da proteção requer ação/autorização do PM com acesso administrativo.
+
+## Demonstração de bloqueio e recuperação
+
+Ainda não existe evidência remota de PR verde nem de falha bloqueante. Após QA
+aprovar o SHA publicado, QA usa a skill `zelo-pr` para abrir/retomar o PR.
+Primeiro registrar um run verde dos três
+jobs do workflow e confirmar o quarto contexto `Zelo QA` no SHA aprovado. Em
+seguida, criar no mesmo PR um commit temporário e controlado que faça somente
+`Android gates (API 31)` falhar deliberadamente. Verificar que o check requerido
+fica vermelho e que o merge fica bloqueado; não fazer merge. Corrigir/reverter
+com um novo commit sem force push. O SHA mudou: QA repete a revisão e os gates e
+publica `Zelo QA=success` no novo SHA. CI confirma que o PR voltou a verde nos
+quatro contextos, sem conflitos ou pendências, antes de qualquer merge. Não
+deixar a task em estado vermelho ou com QA desatualizado.
+
+Os relatórios de lint, testes unitários e instrumentados são publicados como
+artefatos separados por API, inclusive quando algum gate falha.
+
+## Emulador temporário e limpeza
+
+`scripts/run-android-tests.sh 31|35` é o executor local e do job Android. O
+bootstrap executa `scripts/test-run-android-tests.sh`, que usa ferramentas
+mockadas para cobrir sucesso, falha Gradle/boot, INT/TERM repetidos durante
+teste, processo que ignora TERM, descendente persistente após saída do líder,
+falha de cleanup, preservação de exit codes e processo externo intacto. O local
+usa `ANDROID_CMDLINE_TOOLS=12.0`; o workflow usa a revisão fornecida pelo
+setup-android fixado (12266719), sob `cmdline-tools/latest`. O executor reserva
+porta TCP própria do servidor ADB e porta console par do emulador entre
+5554–5680 (ADB do emulador na porta seguinte); falha se uma porta estiver
+ocupada em vez de conectar ao daemon pré-existente. Ele
+inicia ADB `nodaemon` e o emulador em grupos de processo próprios. Gradle/UTP
+herda `ANDROID_ADB_SERVER_PORT`, `ADB_SERVER_SOCKET` e `ANDROID_SERIAL`, portanto
+usa o servidor privado, sem encerrar nem consultar o ADB padrão. O executor
+valida via `ss` que o PID ADB próprio escuta na porta selecionada. A porta desse
+servidor é uma porta TCP privada calculada por execução; a porta console do
+emulador é par na faixa suportada 5554–5680, com ADB do emulador na seguinte.
+
+Cada invocação cria raiz exclusiva `ZELO_RUN_ROOT` (ou `$TMPDIR/zelo-*`),
+com arquivo OWNER e permissões privadas; AVD fica sob essa raiz. EXIT/INT/TERM
+termina apenas grupos próprios, tenta TERM e depois KILL com espera limitada,
+e remove AVD apenas após validar posse. Logs Gradle, emulator, ADB e avdmanager
+permanecem acessíveis no caminho `run=... artifacts=...` impresso pelo executor;
+workflow os inclui no artifact `android-reports-api-*`. Exit code de teste/sinal
+é preservado; se o teste passou, falha de cleanup vira erro. SIGKILL/queda não
+executam traps: após confirmar que os processos da execução terminaram, confira
+o arquivo OWNER e remova somente `$root/avd`; preserve logs e relatórios. Não
+apague SDK/cache, AVD externo ou dispositivos. Rodar um AVD de cada vez por
+pressão de memória.
+
+O teste `returningFromSystemHomeReopensSamePreview` envia Home ao sistema,
+aguarda a Activity sair de STARTED e relança o pacote, então verifica textos
+visíveis. Isso demonstra saída via Home e reabertura da Activity por intent; não
+testa Zelo como launcher padrão, persistência de perfil nem aceite U1.
