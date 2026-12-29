@@ -34,6 +34,7 @@ jobs:
       - name: Validate authorization and exact remote HEAD
         id: validate
         shell: bash
+        working-directory: trusted
         env:
           REQUEST_BRANCH: ${{ inputs.branch }}
           REQUEST_SHA: ${{ inputs.sha }}
@@ -42,12 +43,12 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$EVENT_REF" == refs/heads/main ]] || { echo "::error::dispatch must use refs/heads/main"; exit 1; }
-          git -C trusted -c core.hooksPath=/dev/null fetch --no-tags origin "refs/heads/task/Z007:refs/remotes/origin/task/Z007"
-          git -C trusted -c core.hooksPath=/dev/null fetch --no-tags origin "refs/heads/main:refs/remotes/origin/main"
-          MAIN_REF="$(git -C trusted rev-parse refs/remotes/origin/main)"
-          TASK_REF="$(git -C trusted rev-parse refs/remotes/origin/task/Z007)"
+          git -c core.hooksPath=/dev/null fetch --no-tags origin "refs/heads/task/Z007:refs/remotes/origin/task/Z007"
+          git -c core.hooksPath=/dev/null fetch --no-tags origin "refs/heads/main:refs/remotes/origin/main"
+          MAIN_REF="$(git rev-parse refs/remotes/origin/main)"
+          TASK_REF="$(git rev-parse refs/remotes/origin/task/Z007)"
           REQUEST_BRANCH="$REQUEST_BRANCH" REQUEST_SHA="$REQUEST_SHA" EVENT_REF="$EVENT_REF" EVENT_SHA="$EVENT_SHA" MAIN_REF="$MAIN_REF" TASK_REF="$TASK_REF" \
-            trusted/scripts/validate-z007-proof.sh
+            scripts/validate-z007-proof.sh
           echo "sha=$REQUEST_SHA" >> "$GITHUB_OUTPUT"
 
   reboot:
@@ -68,18 +69,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Confirm checkout identity
+        working-directory: trusted
         env:
           EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
           EVENT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          [[ "$(git -C trusted rev-parse HEAD)" == "$EVENT_SHA" ]]
-          git -C trusted -c core.hooksPath=/dev/null fetch --no-tags origin main
-          git -C trusted -c core.hooksPath=/dev/null fetch --no-tags origin "refs/heads/task/Z007:refs/remotes/origin/task/Z007"
-          main="$(git -C trusted rev-parse refs/remotes/origin/main)"
+          [[ "$(git rev-parse HEAD)" == "$EVENT_SHA" ]]
+          git -c core.hooksPath=/dev/null fetch --no-tags origin main
+          git -c core.hooksPath=/dev/null fetch --no-tags origin "refs/heads/task/Z007:refs/remotes/origin/task/Z007"
+          main="$(git rev-parse refs/remotes/origin/main)"
           [[ "$main" == "$EVENT_SHA" ]] || { echo "::error::main advanced since dispatch authorization"; exit 1; }
-          task="$(git -C trusted rev-parse refs/remotes/origin/task/Z007)"
-          REQUEST_BRANCH=task/Z007 REQUEST_SHA="$EXPECTED_SHA" EVENT_REF=refs/heads/main EVENT_SHA="$EVENT_SHA" MAIN_REF="$main" TASK_REF="$task" trusted/scripts/validate-z007-proof.sh >/dev/null
+          task="$(git rev-parse refs/remotes/origin/task/Z007)"
+          REQUEST_BRANCH=task/Z007 REQUEST_SHA="$EXPECTED_SHA" EVENT_REF=refs/heads/main EVENT_SHA="$EVENT_SHA" MAIN_REF="$main" TASK_REF="$task" scripts/validate-z007-proof.sh >/dev/null
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
@@ -120,6 +122,7 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
       - name: Run destructive process/reboot harness
+        working-directory: trusted
         env:
           API: ${{ matrix.api }}
           EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
@@ -127,7 +130,7 @@ jobs:
           ZELO_ADMIN_TEST_ROOT: ${{ runner.temp }}/z007-reboot-${{ matrix.api }}-${{ github.run_id }}
         run: |
           set -euo pipefail
-          [[ "$(git -C trusted rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           # Target task is never checked out or executed by this PENDING workflow.
           echo "::error::remote proof PENDING: current Z007 harness is local-only and not approved for execution here"
           exit 1

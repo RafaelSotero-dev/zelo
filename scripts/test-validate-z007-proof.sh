@@ -4,38 +4,45 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 validator="$repo/scripts/validate-z007-proof.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-git -C "$tmp" init -q
-git -C "$tmp" config user.name test
-git -C "$tmp" config user.email test@example.invalid
-printf base >"$tmp/file"; git -C "$tmp" add file; git -C "$tmp" commit -qm main
-main="$(git -C "$tmp" rev-parse HEAD)"
-printf child >>"$tmp/file"; git -C "$tmp" commit -qam task
-task="$(git -C "$tmp" rev-parse HEAD)"
+mkdir -p "$tmp/workspace/trusted/scripts"
+trusted="$tmp/workspace/trusted"
+cp "$validator" "$trusted/scripts/validate-z007-proof.sh"
+mkdir -p "$tmp/workspace/task/scripts"
+printf '#!/usr/bin/env bash\ntouch %q\n' "$tmp/task-ran" >"$tmp/workspace/task/scripts/validate-z007-proof.sh"
+chmod +x "$tmp/workspace/task/scripts/validate-z007-proof.sh"
+git -C "$trusted" init -q
+git -C "$trusted" config user.name test
+git -C "$trusted" config user.email test@example.invalid
+printf base >"$trusted/file"; git -C "$trusted" add file; git -C "$trusted" commit -qm main
+main="$(git -C "$trusted" rev-parse HEAD)"
+printf child >>"$trusted/file"; git -C "$trusted" commit -qam task
+task="$(git -C "$trusted" rev-parse HEAD)"
 [[ "$task" != "$main" ]] || { echo "fixture error: task commit was not created"; exit 1; }
-git -C "$tmp" checkout -q --orphan divergent
-git -C "$tmp" rm -rf . >/dev/null 2>&1 || true
-printf divergence >"$tmp/other"; git -C "$tmp" add other; git -C "$tmp" commit -qm divergent
-divergent="$(git -C "$tmp" rev-parse HEAD)"
-git -C "$tmp" checkout -q --detach "$task"
-git -C "$tmp" merge-base --is-ancestor "$main" "$task"
-if git -C "$tmp" merge-base --is-ancestor "$main" "$divergent"; then
+git -C "$trusted" checkout -q --orphan divergent
+git -C "$trusted" rm -rf . >/dev/null 2>&1 || true
+printf divergence >"$trusted/other"; git -C "$trusted" add other; git -C "$trusted" commit -qm divergent
+divergent="$(git -C "$trusted" rev-parse HEAD)"
+git -C "$trusted" checkout -q --detach "$task"
+git -C "$trusted" merge-base --is-ancestor "$main" "$task"
+if git -C "$trusted" merge-base --is-ancestor "$main" "$divergent"; then
   echo "fixture error: supposedly divergent commit has main as ancestor"; exit 1
 fi
-git -C "$tmp" checkout -q --orphan ancestor-main
-git -C "$tmp" rm -rf . >/dev/null 2>&1 || true
-printf ancestor >"$tmp/ancestor"; git -C "$tmp" add ancestor; git -C "$tmp" commit -qm ancestor
-ancestor="$(git -C "$tmp" rev-parse HEAD)"
-printf main >>"$tmp/ancestor"; git -C "$tmp" commit -qam main-after-ancestor
-main_after_ancestor="$(git -C "$tmp" rev-parse HEAD)"
-git -C "$tmp" checkout -q --detach "$task"
+git -C "$trusted" checkout -q --orphan ancestor-main
+git -C "$trusted" rm -rf . >/dev/null 2>&1 || true
+printf ancestor >"$trusted/ancestor"; git -C "$trusted" add ancestor; git -C "$trusted" commit -qm ancestor
+ancestor="$(git -C "$trusted" rev-parse HEAD)"
+printf main >>"$trusted/ancestor"; git -C "$trusted" commit -qam main-after-ancestor
+main_after_ancestor="$(git -C "$trusted" rev-parse HEAD)"
+git -C "$trusted" checkout -q --detach "$task"
 run() {
   (
-    cd "$tmp"
+    cd "$trusted"
     REQUEST_BRANCH="$1" REQUEST_SHA="$2" EVENT_REF="$3" EVENT_SHA="$4" MAIN_REF="$5" TASK_REF="$6" \
-      bash "$validator"
+      scripts/validate-z007-proof.sh
   ) >/dev/null 2>&1
 }
 run task/Z007 "$task" refs/heads/main "$main" "$main" "$task" || { echo "descendant positive failed"; exit 1; }
+[[ ! -e "$tmp/task-ran" ]] || { echo "untrusted task validator executed"; exit 1; }
 declare -a cases=(
   "task/Z007|$main|refs/heads/main|$main|$main|$task"
   "task/Z007|$divergent|refs/heads/main|$main|$main|$divergent"
@@ -56,4 +63,5 @@ for case in "${cases[@]}"; do
     echo "negative authorization accepted: $case"; exit 1
   fi
 done
+[[ ! -e "$tmp/task-ran" ]] || { echo "untrusted task validator executed in negative path"; exit 1; }
 echo "PASS: descendant accepted; ancestor/divergent/invalid/uppercase/short/stale/wrong-branch/ref-mismatch rejected"
