@@ -12,13 +12,18 @@ class CaregiverAdminTest {
     private open class Verifier : PinVerifier {
         protected var pin: String? = null
         override suspend fun isConfigured() = pin != null
-        override suspend fun enroll(pin: CharArray) { this.pin = String(pin) }
+        override suspend fun enroll(pin: CharArray, initialState: FailureState) { this.pin = String(pin) }
         override suspend fun replace(pin: CharArray) { this.pin = String(pin) }
         override suspend fun verify(pin: CharArray) =
             if (this.pin == String(pin)) PinVerification.Valid else PinVerification.Invalid
     }
     private class MemoryState : FailureStateStore {
         private var current: FailureState? = null
+        @Synchronized fun put(state: FailureState) { current = state }
+        @Synchronized fun snapshot() = current
+        override suspend fun enrollmentBootCount(nowElapsed: Long): Int = synchronized(this) {
+            current?.bootCount ?: 1
+        }
         override suspend fun load(nowElapsed: Long): FailureState = synchronized(this) {
             current ?: FailureState.empty(nowElapsed, 1)
         }
@@ -98,8 +103,10 @@ class CaregiverAdminTest {
 
     @Test fun storageFailureAtLoadOrCommitNeverAuthorizes() = runBlocking {
         val clock = Clock()
-        val verifier = Verifier().also { it.enroll("2468".toCharArray()) }
+        val verifier = Verifier()
+        verifier.enroll("2468".toCharArray(), FailureState.empty(10, 1))
         val broken = object : FailureStateStore {
+            override suspend fun enrollmentBootCount(nowElapsed: Long): Int = error("corrupt")
             override suspend fun load(nowElapsed: Long): FailureState = error("corrupt")
             override suspend fun transact(
                 nowElapsed: Long, update: (FailureState) -> FailureState
@@ -110,6 +117,7 @@ class CaregiverAdminTest {
         assertFalse(admin.isSessionActive())
 
         val failCommit = object : FailureStateStore {
+            override suspend fun enrollmentBootCount(nowElapsed: Long) = 1
             override suspend fun load(nowElapsed: Long) = FailureState.empty(nowElapsed, 1)
             override suspend fun transact(
                 nowElapsed: Long, update: (FailureState) -> FailureState
@@ -132,5 +140,36 @@ class CaregiverAdminTest {
         assertFalse(admin.changePinInSession("8642".toCharArray()))
         assertFalse(admin.isSessionActive())
         assertEquals(PinVerification.Valid, verifier.verify("2468".toCharArray()))
+    }
+
+    @Test fun refusedEnrollmentWithExistingPinLeavesLockoutAndSessionUntouched() = runBlocking {
+        val clock = Clock()
+        val verifier = Verifier()
+        verifier.enroll("2468".toCharArray(), FailureState.empty(clock.time, 1))
+        val state = MemoryState()
+        val locked = FailureState(8, clock.time + 20_000, clock.time, 1, 20_000, false)
+        state.put(locked)
+        val admin = CaregiverAdmin(clock, verifier, state)
+        assertEquals(AuthResult.Locked(20_000), admin.authenticate("2468".toCharArray()))
+        assertFalse(admin.enroll("1357".toCharArray()))
+        assertEquals(locked, state.snapshot())
+        assertFalse(admin.isSessionActive())
+        assertEquals(PinVerification.Valid, verifier.verify("2468".toCharArray()))
+    }
+
+    @Test fun enrollmentStateStorageFailureDoesNotCallVerifierOrMutateState() = runBlocking {
+        val clock = Clock()
+        val verifier = Verifier()
+        val brokenState = object : FailureStateStore {
+            override suspend fun enrollmentBootCount(nowElapsed: Long): Int = error("state read failed")
+            override suspend fun load(nowElapsed: Long) = FailureState(4, null, nowElapsed, 1)
+            override suspend fun transact(
+                nowElapsed: Long, update: (FailureState) -> FailureState
+            ): FailureState = error("unexpected state write")
+        }
+        val admin = CaregiverAdmin(clock, verifier, brokenState)
+        assertFalse(admin.enroll("1357".toCharArray()))
+        assertFalse(verifier.isConfigured())
+        assertFalse(admin.isSessionActive())
     }
 }

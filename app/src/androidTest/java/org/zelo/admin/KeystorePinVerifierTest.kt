@@ -42,7 +42,7 @@ class KeystorePinVerifierTest {
             assertEquals(PinVerification.Valid, verifier.verify("7391".toCharArray()))
             assertFalse(admin.isSessionActive())
             fixture.close()
-            val restarted = newFixture(fixture.pinFile, fixture.attemptFile)
+            val restarted = newFixture(fixture.pinFile)
             try {
                 val restartedVerifier = KeystorePinVerifier(restarted.pinStore)
                 val restartedAdmin = CaregiverAdmin(
@@ -75,7 +75,7 @@ class KeystorePinVerifierTest {
             val orphan = newFixture()
             try {
                 val orphanVerifier = KeystorePinVerifier(orphan.pinStore)
-                orphanVerifier.enroll("5678".toCharArray()) // creates a valid Keystore alias
+                orphanVerifier.enroll("5678".toCharArray(), FailureState.empty(1, 1))
                 orphan.close()
                 val freshDataOnly = newFixture()
                 try {
@@ -97,7 +97,7 @@ class KeystorePinVerifierTest {
         val fixture = newFixture()
         try {
             val verifier = KeystorePinVerifier(fixture.pinStore)
-            verifier.enroll("2468".toCharArray())
+            verifier.enroll("2468".toCharArray(), FailureState.empty(1, 1))
             val failingStore = object : DataStore<Preferences> by fixture.pinStore {
                 override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
                     transform(fixture.pinStore.data.first()) // derive the complete replacement but do not commit it
@@ -124,14 +124,75 @@ class KeystorePinVerifierTest {
                 }
             }
             try {
-                KeystorePinVerifier(failingStore).enroll("2468".toCharArray())
+                KeystorePinVerifier(failingStore).enroll("2468".toCharArray(), FailureState.empty(1, 1))
                 fail("initial transaction must fail")
             } catch (_: IllegalStateException) { }
             assertFalse(java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 .containsAlias("org.zelo.admin.pin.hmac.v1"))
             val verifier = KeystorePinVerifier(fixture.pinStore)
-            verifier.enroll("2468".toCharArray())
+            verifier.enroll("2468".toCharArray(), FailureState.empty(1, 1))
             assertEquals(PinVerification.Valid, verifier.verify("2468".toCharArray()))
+        } finally { fixture.close(); fixture.deleteFiles(); deleteKey() }
+    }
+
+    @Test fun existingPinAndActiveLockoutRemainUntouchedWhenEnrollmentIsRefused() = runBlocking {
+        deleteKey()
+        val fixture = newFixture()
+        try {
+            val verifier = KeystorePinVerifier(fixture.dataStore)
+            verifier.enroll("2468".toCharArray(), FailureState.empty(100, 31))
+            val stateStore = DataStoreFailureStateStore(fixture.dataStore) { 31 }
+            stateStore.transact(200) { FailureState(9, 20_200, 200, 31, 20_000, false) }
+            val before = fixture.dataStore.data.first()
+            val admin = CaregiverAdmin(FixedClock(200), verifier, stateStore)
+            assertFalse(admin.enroll("1357".toCharArray()))
+            assertEquals(before, fixture.dataStore.data.first())
+            assertEquals(PinVerification.Valid, verifier.verify("2468".toCharArray()))
+            assertEquals(PinVerification.Invalid, verifier.verify("1357".toCharArray()))
+            assertFalse(admin.isSessionActive())
+        } finally { fixture.close(); fixture.deleteFiles(); deleteKey() }
+    }
+
+    @Test fun failedEnrollmentTransactionPreservesActiveLockoutAndDoesNotLeaveKey() = runBlocking {
+        deleteKey()
+        val fixture = newFixture()
+        try {
+            val stateStore = DataStoreFailureStateStore(fixture.dataStore) { 32 }
+            stateStore.transact(100) { FailureState(7, 10_100, 100, 32, 10_000, false) }
+            val before = fixture.dataStore.data.first()
+            val failingStore = object : DataStore<Preferences> by fixture.dataStore {
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                    transform(fixture.dataStore.data.first())
+                    error("simulated atomic transaction failure")
+                }
+            }
+            val admin = CaregiverAdmin(
+                FixedClock(200), KeystorePinVerifier(failingStore), stateStore
+            )
+            assertFalse(admin.enroll("8642".toCharArray()))
+            assertEquals(before, fixture.dataStore.data.first())
+            assertFalse(java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .containsAlias("org.zelo.admin.pin.hmac.v1"))
+            assertFalse(admin.isSessionActive())
+        } finally { fixture.close(); fixture.deleteFiles(); deleteKey() }
+    }
+
+    @Test fun successfulFreshEnrollmentAtomicallyResetsOldAttemptState() = runBlocking {
+        deleteKey()
+        val fixture = newFixture()
+        try {
+            val stateStore = DataStoreFailureStateStore(fixture.dataStore) { 33 }
+            stateStore.transact(500) {
+                FailureState(12, 20_500, 500, 33, 20_000, false)
+            }
+            val admin = CaregiverAdmin(
+                FixedClock(600), KeystorePinVerifier(fixture.dataStore), stateStore
+            )
+            assertTrue(admin.enroll("1357".toCharArray()))
+            val after = stateStore.load(601)
+            assertEquals(0, after.failures)
+            assertNull(after.lockedUntilElapsed)
+            assertEquals(PinVerification.Valid, KeystorePinVerifier(fixture.dataStore).verify("1357".toCharArray()))
         } finally { fixture.close(); fixture.deleteFiles(); deleteKey() }
     }
 
@@ -185,25 +246,24 @@ class KeystorePinVerifierTest {
             .deleteEntry("org.zelo.admin.pin.hmac.v1")
     }
 
-    private fun newFixture(pin: File? = null, attempts: File? = null): Fixture {
+    private fun newFixture(file: File? = null): Fixture {
         val directory = File(context.cacheDir, "admin-datastore-tests").apply { mkdirs() }
-        val pinFile = pin ?: File(directory, "${UUID.randomUUID()}-pin.preferences_pb")
-        val attemptFile = attempts ?: File(directory, "${UUID.randomUUID()}-attempts.preferences_pb")
+        val dataFile = file ?: File(directory, "${UUID.randomUUID()}-admin.preferences_pb")
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        val pinStore = PreferenceDataStoreFactory.create(scope = scope) { pinFile }
-        val attemptStore = PreferenceDataStoreFactory.create(scope = scope) { attemptFile }
-        return Fixture(pinFile, attemptFile, scope, pinStore, attemptStore)
+        val dataStore = PreferenceDataStoreFactory.create(scope = scope) { dataFile }
+        return Fixture(dataFile, scope, dataStore)
     }
 
     private data class Fixture(
-        val pinFile: File,
-        val attemptFile: File,
+        val dataFile: File,
         val scope: CoroutineScope,
-        val pinStore: DataStore<Preferences>,
-        val attemptStore: DataStore<Preferences>
+        val dataStore: DataStore<Preferences>
     ) {
         suspend fun close() { scope.coroutineContext[Job]!!.cancelAndJoin() }
-        fun deleteFiles() { pinFile.delete(); attemptFile.delete() }
+        val pinFile get() = dataFile
+        val pinStore get() = dataStore
+        val attemptStore get() = dataStore
+        fun deleteFiles() { dataFile.delete() }
     }
 
     private class FixedClock(private val value: Long) : MonotonicClock { override fun now() = value }

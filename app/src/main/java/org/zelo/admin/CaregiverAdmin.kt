@@ -22,8 +22,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
 
-private val Context.caregiverPinDataStore by preferencesDataStore(name = "caregiver_pin_v1")
-private val Context.caregiverAttemptDataStore by preferencesDataStore(name = "caregiver_attempts_v1")
+private val Context.caregiverAdminDataStore by preferencesDataStore(name = "caregiver_admin_v1")
 
 /** All authentication state transitions are serialized in-process and persisted offline. */
 class CaregiverAdmin(
@@ -41,10 +40,13 @@ class CaregiverAdmin(
     suspend fun enroll(pin: CharArray): Boolean = PROCESS_AUTH_MUTEX.withLock {
         if (!validPin(pin)) return@withLock false
         try {
+            // Check before reading/resetting attempt state. Existing, partial, or orphaned
+            // credential state makes enrollment a no-op.
+            if (verifier.isConfigured()) return@withLock false
             val now = clock.now()
-            val current = failureState.load(now)
-            failureState.transact(now) { FailureState.empty(now, current.bootCount) }
-            verifier.enroll(pin)
+            val bootCount = failureState.enrollmentBootCount(now)
+            verifier.enroll(pin, FailureState.empty(now, bootCount))
+            endSession()
             true
         } catch (_: RecoveryNeededException) {
             false
@@ -158,7 +160,7 @@ class CaregiverAdmin(
         fun from(context: Context) = CaregiverAdmin(
             AndroidMonotonicClock,
             KeystorePinVerifier(context),
-            DataStoreFailureStateStore(context.caregiverAttemptDataStore) {
+            DataStoreFailureStateStore(context.caregiverAdminDataStore) {
                 Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
             }
         )
@@ -221,7 +223,7 @@ sealed interface AuthResult {
 
 interface PinVerifier {
     suspend fun isConfigured(): Boolean
-    suspend fun enroll(pin: CharArray)
+    suspend fun enroll(pin: CharArray, initialState: FailureState)
     suspend fun replace(pin: CharArray)
     suspend fun verify(pin: CharArray): PinVerification
 }
@@ -243,6 +245,8 @@ data class FailureState(
 }
 
 interface FailureStateStore {
+    /** Read/validate only; enrollment commits this reset alongside the PIN credential. */
+    suspend fun enrollmentBootCount(nowElapsed: Long): Int
     suspend fun load(nowElapsed: Long): FailureState
     suspend fun transact(nowElapsed: Long, update: (FailureState) -> FailureState): FailureState
 }
@@ -260,6 +264,24 @@ class DataStoreFailureStateStore(
     private val dataStore: DataStore<Preferences>,
     private val bootCount: () -> Int
 ) : FailureStateStore {
+    override suspend fun enrollmentBootCount(nowElapsed: Long): Int {
+        val boot = bootCount().takeIf { it >= 0 } ?: error("Boot identity unavailable")
+        val preferences = dataStore.data.first()
+        if (preferences.asMap().isNotEmpty()) {
+            val state = decode(preferences)
+            check(state.failures in 0..MAX_FAILURES && state.savedAtElapsed >= 0 && state.bootCount >= 0)
+            check(state.lockoutDurationMs in 0..CaregiverAdmin.MAX_LOCKOUT_MS)
+            state.lockedUntilElapsed?.let {
+                check(it >= state.savedAtElapsed && it - state.savedAtElapsed <= CaregiverAdmin.MAX_LOCKOUT_MS)
+                check(state.lockoutDurationMs > 0)
+            } ?: check(state.lockoutDurationMs == 0L)
+            if (state.bootCount == boot) check(nowElapsed >= state.savedAtElapsed) {
+                "Monotonic clock receded without boot change"
+            }
+        }
+        return boot
+    }
+
     override suspend fun load(nowElapsed: Long): FailureState {
         return transact(nowElapsed) { it }
     }
@@ -360,12 +382,12 @@ class DataStoreFailureStateStore(
     }
 
     companion object {
-        private val FAILURES = intPreferencesKey("failures")
-        private val SAVED_AT = longPreferencesKey("saved_at_elapsed")
-        private val BOOT_COUNT = intPreferencesKey("boot_count")
-        private val LOCKED_UNTIL = longPreferencesKey("locked_until_elapsed")
-        private val LOCKOUT_DURATION = longPreferencesKey("lockout_duration_ms")
-        private val REARMED = androidx.datastore.preferences.core.booleanPreferencesKey("rearmed")
+        private val FAILURES = AttemptKeys.FAILURES
+        private val SAVED_AT = AttemptKeys.SAVED_AT
+        private val BOOT_COUNT = AttemptKeys.BOOT_COUNT
+        private val LOCKED_UNTIL = AttemptKeys.LOCKED_UNTIL
+        private val LOCKOUT_DURATION = AttemptKeys.LOCKOUT_DURATION
+        private val REARMED = AttemptKeys.REARMED
         private const val NO_LOCK = -1L
         private const val MAX_FAILURES = 10_000
     }
@@ -373,6 +395,15 @@ class DataStoreFailureStateStore(
 
 private val PIN_SALT = stringPreferencesKey("pin_salt")
 private val PIN_VERIFIER = stringPreferencesKey("pin_verifier")
+
+private object AttemptKeys {
+    val FAILURES = intPreferencesKey("failures")
+    val SAVED_AT = longPreferencesKey("saved_at_elapsed")
+    val BOOT_COUNT = intPreferencesKey("boot_count")
+    val LOCKED_UNTIL = longPreferencesKey("locked_until_elapsed")
+    val LOCKOUT_DURATION = longPreferencesKey("lockout_duration_ms")
+    val REARMED = androidx.datastore.preferences.core.booleanPreferencesKey("rearmed")
+}
 
 /**
  * HMAC verifier + random salt in DataStore; non-exportable HMAC key in Android Keystore.
@@ -387,14 +418,19 @@ class KeystorePinVerifier(
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     }
 ) : PinVerifier {
-    constructor(context: Context) : this(context.caregiverPinDataStore)
+    constructor(context: Context) : this(context.caregiverAdminDataStore)
 
     override suspend fun isConfigured(): Boolean {
         val prefs = dataStore.data.first()
         return prefs.contains(PIN_SALT) || prefs.contains(PIN_VERIFIER) || keyExists()
     }
 
-    override suspend fun enroll(pin: CharArray) {
+    override suspend fun enroll(pin: CharArray, initialState: FailureState) {
+        require(
+            initialState.failures == 0 && initialState.lockedUntilElapsed == null &&
+                initialState.savedAtElapsed >= 0 && initialState.bootCount >= 0 &&
+                initialState.lockoutDurationMs == 0L && !initialState.rearmedAfterBoot
+        )
         val keyWasAbsent = !keyExists()
         try {
             dataStore.edit { prefs ->
@@ -407,6 +443,12 @@ class KeystorePinVerifier(
                     digest = hmac(pin, salt, createKey = true)
                     prefs[PIN_SALT] = encode(salt)
                     prefs[PIN_VERIFIER] = encode(digest)
+                    prefs[AttemptKeys.FAILURES] = initialState.failures
+                    prefs[AttemptKeys.SAVED_AT] = initialState.savedAtElapsed
+                    prefs[AttemptKeys.BOOT_COUNT] = initialState.bootCount
+                    prefs[AttemptKeys.LOCKED_UNTIL] = initialState.lockedUntilElapsed ?: -1L
+                    prefs[AttemptKeys.LOCKOUT_DURATION] = initialState.lockoutDurationMs
+                    prefs[AttemptKeys.REARMED] = initialState.rearmedAfterBoot
                 } finally {
                     salt.fill(0)
                     digest?.fill(0)
