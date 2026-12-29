@@ -57,6 +57,12 @@ cleanup() {
     else echo "cleanup refused unowned AVD path $avd_home" >&2; failed=1
     fi
   fi
+  # Emulator boot logs may echo the host's public ADB key and user label.
+  if [[ -f "$root/emulator.log" ]]; then
+    sed -i -e '/Sending adb public key /c\INFO         | [redacted host ADB public key line]' \
+      -e '/androidboot.qemu.adb.pubkey=/c\INFO         | [redacted host ADB boot property]' \
+      "$root/emulator.log" || failed=1
+  fi
   echo "run=$run_id artifacts=$root"
   (( original != 0 )) && exit "$original"
   (( failed )) && exit 1
@@ -119,7 +125,12 @@ if grep -Eiq 'Device Owner:|Device Owner.*org\.zelo|mDeviceOwner' <<<"$package_s
   echo "fresh AVD unexpectedly has device owner; refusing dpm" >&2; exit 1
 fi
 account_entries="$(adb_serial shell dumpsys account | grep -c 'Account {name=' || true)"
-echo "pre-provision account entries=$account_entries" | tee "$root/account-check.txt"
+cmd_accounts="$(adb_serial shell cmd account list 2>/dev/null || true)"
+cmd_account_entries="$(grep -c 'Account {name=' <<<"$cmd_accounts" || true)"
+setup_complete="$(adb_serial shell settings get secure user_setup_complete | tr -d '\r')"
+device_provisioned="$(adb_serial shell settings get global device_provisioned | tr -d '\r')"
+printf 'dumpsys_account_entries=%s cmd_account_entries=%s user_setup_complete=%s device_provisioned=%s\n' \
+  "$account_entries" "$cmd_account_entries" "$setup_complete" "$device_provisioned" | tee "$root/account-check.txt"
 adb_serial install -t "$root/app-debug.apk" >"$root/install.log"
 timeout --signal=TERM --kill-after=5s 45s "$adb" -P "$adb_port" -s "$serial" \
   shell dpm set-device-owner org.zelo/.Z003ProofAdminReceiver >"$root/provision.log" 2>&1
