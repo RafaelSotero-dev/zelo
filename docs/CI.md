@@ -49,6 +49,45 @@ deixar a task em estado vermelho ou com QA desatualizado.
 Os relatórios de lint, testes unitários e instrumentados são publicados como
 artefatos separados por API, inclusive quando algum gate falha.
 
+## Prova Z007 de morte de processo/reboot (exceção Z019)
+
+`.github/workflows/z007-reboot-proof.yml` é exclusivamente `workflow_dispatch`,
+no default branch, não é check de PR e não altera os quatro contextos acima.
+O operador fornece `task/Z007` e SHA completo; o job de autorização aceita
+somente esse nome, valida lowercase hex de 40 caracteres, exige que o SHA seja
+exatamente o HEAD remoto publicado da branch e descendente do main remoto
+atual. O evento deve ter ref `refs/heads/main` e seu `GITHUB_SHA` deve ser o
+main consultado. Cada VM revalida HEAD task/main; se main avançar entre jobs,
+falha fechada. O segundo job prepara runner GitHub-hosted efêmero, sequencialmente
+em API 31/35, com KVM obrigatório.
+Actions são pinadas por SHA, permissões são apenas contents:read,
+checkout não persiste credenciais, sem secrets ou runner self-hosted.
+
+Z019 valida-se nas duas rodadas e nos quatro checks normais, sem exigir execução
+do dispatch antes de merge. QA deve revisar estática e autorizar push de
+diagnóstico Z007; o dispatch remoto, após merge Z019, é requisito bloqueante
+de Z007. O harness local atual não tem contrato remoto aprovado: o workflow
+termina fail-closed com PENDING e não executa esse código. Z007 deverá fornecer
+pré-flight no guest que confirme AVD recém-criado e único, ausência de devices
+preexistentes e ADB privado antes de qualquer comando destrutivo, sem confiança
+em nome/variável de aprovação. Deve gerar somente resumo sanitizado (SHA, API,
+run, resultado/skip/timeout/cleanup), nunca logs brutos potencialmente sensíveis.
+QA revisa esse contrato e os resultados antes de declarar PASS. Até isso, Z007
+é BLOCKED; nenhum artifact de logs é enviado. Qualquer commit invalida prova.
+O bootstrap de CI executa `scripts/test-validate-z007-proof.sh` sobre um
+repositório temporário sintético: aceita descendente e rejeita SHA ancestral,
+divergente, inválido/curto/maiúsculo, HEAD desatualizado, branch/ref erradas e
+main divergente. Isso valida somente autorização Git; não demonstra reboot real.
+O teste `scripts/test-z007-workflow-trust.sh` aplica allowlist exata das
+propriedades top-level, jobs e steps, valores de ações/env/outputs/needs,
+working-directory/permissões e fingerprints dos blocos `run`. Rejeita
+propriedades inesperadas (`if`, `continue-on-error`, defaults), expressões
+secrets/artifacts e checkout/execução do alvo. Também executa os scripts
+extraídos em checkout sintético trusted/target e prova que PENDING falha sem
+executar o alvo. Isso cobre apenas esta estrutura e estes scripts exatos, não
+é detector geral de código malicioso; revisão humana do workflow continua
+obrigatória.
+
 ## Emulador temporário e limpeza
 
 `scripts/run-android-tests.sh 31|35` é o executor local e do job Android. O
