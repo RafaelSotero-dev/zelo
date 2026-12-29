@@ -31,11 +31,25 @@ def structurally_safe(d):
             elif isinstance(x, str): yield x
         if set(d["jobs"]) != {"authorize", "reboot"} or d.get("permissions") != {"contents": "read"}:
             return False
+        if set(d) != {"name", True, "permissions", "concurrency", "jobs"}: return False
+        if d["name"] != "Z007 reboot proof (manual)" or d["permissions"] != {"contents": "read"}: return False
+        if d["concurrency"] != {"group": "z007-reboot-proof-${{ inputs.sha }}", "cancel-in-progress": False}: return False
+        dispatch = d[True]
+        if set(dispatch) != {"workflow_dispatch"}: return False
+        if dispatch["workflow_dispatch"] != {"inputs": {
+            "branch":{"description":"Authorized task branch","required":True,"type":"string"},
+            "sha":{"description":"Full commit SHA at the branch HEAD","required":True,"type":"string"}}}: return False
         if any(re.search(r"\$\{\{\s*secrets\.", s) for s in flatten(d)): return False
         if any("upload-artifact" in s or "run-admin-process-restart-test.sh" in s or
                "pull_request_target" in s or "self-hosted" in s or "target/" in s for s in flatten(d)): return False
         if any("permissions" in job for job in d["jobs"].values()): return False
         if any(job.get("runs-on") != "ubuntu-latest" for job in d["jobs"].values()): return False
+        if set(d["jobs"]["authorize"]) != {"runs-on", "outputs", "steps"}: return False
+        if set(d["jobs"]["reboot"]) != {"needs", "runs-on", "timeout-minutes", "strategy", "steps"}: return False
+        if d["jobs"]["reboot"].get("needs") != "authorize": return False
+        if d["jobs"]["reboot"].get("timeout-minutes") != 45: return False
+        if d["jobs"]["reboot"].get("strategy") != {"fail-fast": False, "max-parallel": 1, "matrix": {"api": [31, 35]}}: return False
+        if d["jobs"]["authorize"].get("outputs") != {"sha": "${{ steps.validate.outputs.sha }}"}: return False
         def checkout_step(job):
             cs = [s for s in jobsteps(job) if str(s.get("uses", "")).startswith("actions/checkout@")]
             return len(cs) == 1 and cs[0].get("uses") == "actions/checkout@11d5960a326750d5838078e36cf38b85af677262" and \
@@ -44,7 +58,36 @@ def structurally_safe(d):
         auth_steps = jobsteps("authorize")
         reboot_steps = jobsteps("reboot")
         if len(auth_steps) != 2 or len(reboot_steps) != 6: return False
+        expected_step_keys = [
+            {"uses", "with"},
+            {"name", "id", "shell", "working-directory", "env", "run"},
+        ]
+        if any(set(s) != keys for s, keys in zip(auth_steps, expected_step_keys)): return False
+        expected_reboot_keys = [
+            {"name", "uses", "with"},
+            {"name", "working-directory", "env", "run"},
+            {"uses", "with"},
+            {"uses", "with"},
+            {"name", "env", "run"},
+            {"name", "working-directory", "env", "run"},
+        ]
+        if any(set(s) != keys for s, keys in zip(reboot_steps, expected_reboot_keys)): return False
         if not checkout_step("authorize") or not checkout_step("reboot"): return False
+        checkout_with = {"ref":"${{ github.sha }}", "path":"trusted", "fetch-depth":0, "persist-credentials":False}
+        if auth_steps[0].get("with") != checkout_with or reboot_steps[0].get("with") != checkout_with: return False
+        if auth_steps[1].get("id") != "validate" or auth_steps[1].get("shell") != "bash": return False
+        if auth_steps[1].get("env") != {
+            "REQUEST_BRANCH":"${{ inputs.branch }}", "REQUEST_SHA":"${{ inputs.sha }}",
+            "EVENT_REF":"${{ github.ref }}", "EVENT_SHA":"${{ github.sha }}"}: return False
+        if reboot_steps[1].get("env") != {
+            "EXPECTED_SHA":"${{ needs.authorize.outputs.sha }}", "EVENT_SHA":"${{ github.sha }}"}: return False
+        if reboot_steps[2].get("with") != {"distribution":"temurin", "java-version":"17.0.13+11"}: return False
+        if reboot_steps[3].get("with") != {"cmdline-tools-version":"12266719", "packages":"platform-tools"}: return False
+        if reboot_steps[4].get("env") != {"API":"${{ matrix.api }}"}: return False
+        if reboot_steps[5].get("env") != {
+            "API":"${{ matrix.api }}", "EXPECTED_SHA":"${{ needs.authorize.outputs.sha }}",
+            "ANDROID_CMDLINE_TOOLS":"latest",
+            "ZELO_ADMIN_TEST_ROOT":"${{ runner.temp }}/z007-reboot-${{ matrix.api }}-${{ github.run_id }}"}: return False
         if auth_steps[1].get("name") != "Validate authorization and exact remote HEAD": return False
         if [s.get("name") for s in reboot_steps[1:]] != [
             "Confirm checkout identity", None, None,
@@ -93,6 +136,14 @@ for index, mutate in enumerate((
     lambda d: d["jobs"]["reboot"]["steps"].append({"name":"Artifact", "uses":"actions/upload-artifact@deadbeef"}),
     lambda d: d["jobs"]["reboot"]["steps"][-1].update(env={"TOKEN":"${{ secrets.TOKEN }}"}),
     lambda d: next(s for s in d["jobs"]["authorize"]["steps"] if str(s.get("uses","")).startswith("actions/checkout@"))["with"].update(ref="refs/heads/task/Z007"),
+    lambda d: next(s for s in d["jobs"]["reboot"]["steps"] if s.get("name") == "Run destructive process/reboot harness").update(**{"continue-on-error": True}),
+    lambda d: d["jobs"]["reboot"].update(**{"continue-on-error": True}),
+    lambda d: next(s for s in d["jobs"]["authorize"]["steps"] if s.get("name") == "Validate authorization and exact remote HEAD").update(**{"if": "false"}),
+    lambda d: next(s for s in d["jobs"]["reboot"]["steps"] if s.get("name") == "Run destructive process/reboot harness").update(**{"if": "always()"}),
+    lambda d: d["jobs"]["reboot"].update(needs=[]),
+    lambda d: d["jobs"]["authorize"].update(outputs={"sha":"${{ steps.validate.outputs.sha }}", "status":"${{ job.status }}"}),
+    lambda d: d.update(defaults={"run":{"shell":"bash"}}),
+    lambda d: d["jobs"]["reboot"]["steps"][-1]["env"].update(STATUS="${{ job.status }}"),
 )):
     altered = copy.deepcopy(doc)
     mutate(altered)
