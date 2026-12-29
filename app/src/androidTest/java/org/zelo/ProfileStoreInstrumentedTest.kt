@@ -195,7 +195,7 @@ class ProfileStoreInstrumentedTest {
     }
 
     @Test
-    fun realDataStoreRejectsInvalidEmergencyPhoneValue() = runBlocking {
+    fun realDataStoreRejectsInvalidEmergencyPhoneValue(): Unit = runBlocking {
         val fixture = newStore()
         try {
             fixture.dataStore.edit {
@@ -212,10 +212,11 @@ class ProfileStoreInstrumentedTest {
             fixture.close()
             fixture.file.delete()
         }
+        Unit
     }
 
     @Test
-    fun realDataStorePersistsOnlyConfiguredEmergencyCategories() = runBlocking {
+    fun realDataStorePersistsOnlyConfiguredEmergencyCategories(): Unit = runBlocking {
         val fixture = newStore()
         try {
             val expected = Profile(
@@ -228,6 +229,7 @@ class ProfileStoreInstrumentedTest {
             fixture.close()
             fixture.file.delete()
         }
+        Unit
     }
 
     @Test
