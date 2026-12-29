@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -12,6 +13,9 @@ import android.app.admin.DevicePolicyManager
 import android.content.Intent
 import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
+import android.content.res.Configuration
+import android.util.DisplayMetrics
+import android.view.WindowManager
 
 @RunWith(AndroidJUnit4::class)
 class PreviewLaunchTest {
@@ -51,5 +55,26 @@ class PreviewLaunchTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Telefone").assertIsDisplayed()
         composeRule.onNodeWithText("WhatsApp").assertIsDisplayed()
+    }
+
+    @Test
+    fun narrowViewportAndLargeFontKeepEmergencyAvailable() {
+        composeRule.activityRule.scenario.onActivity { activity ->
+            val configuration = Configuration(activity.resources.configuration).apply {
+                fontScale = 2f
+                screenWidthDp = 320
+            }
+            val metrics = activity.resources.displayMetrics
+            metrics.widthPixels = (320 * metrics.density).toInt()
+            metrics.densityDpi = (metrics.density * DisplayMetrics.DENSITY_DEFAULT).toInt()
+            activity.resources.updateConfiguration(configuration, metrics)
+            activity.window.setLayout(
+                (320 * activity.resources.displayMetrics.density).toInt(),
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Telefone").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Emergência").assertIsDisplayed()
     }
 }
