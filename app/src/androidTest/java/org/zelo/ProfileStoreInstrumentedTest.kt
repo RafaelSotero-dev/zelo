@@ -22,6 +22,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.zelo.profile.ContactReference
+import org.zelo.profile.EmergencyCategory
 import org.zelo.profile.ProfileStore
 import java.io.File
 import java.util.UUID
@@ -34,7 +35,13 @@ class ProfileStoreInstrumentedTest {
         try {
             val expected = Profile(
                 listOf("phone", "org.example.app"), 72,
-                listOf(ContactReference("lookup-token", "+5511999999999"))
+                listOf(ContactReference("lookup-token", "+5511999999999")),
+                mapOf(
+                    EmergencyCategory.POLICE to "+1 (202) 555-0101",
+                    EmergencyCategory.FIRE to "112",
+                    EmergencyCategory.AMBULANCE to "+44 20 1234 5678",
+                    EmergencyCategory.CIVIL_DEFENSE to "123 ext. 4"
+                )
             )
             fixture.store.save(expected)
             fixture.close()
@@ -59,8 +66,9 @@ class ProfileStoreInstrumentedTest {
                 fixture.dataStore.edit {
                     it[stringPreferencesKey("destination_ids")] = "5:phone\u00005:phone"
                     it[stringPreferencesKey("emergency_contacts")] = ""
+                    it[stringPreferencesKey("emergency_numbers")] = ""
                     it[intPreferencesKey("icon_size_dp")] = 64
-                    it[intPreferencesKey("version")] = 2
+                    it[intPreferencesKey("version")] = 3
                 }
                 assertThrows(IllegalArgumentException::class.java) {
                     runBlocking { fixture.store.load() }
@@ -80,8 +88,9 @@ class ProfileStoreInstrumentedTest {
                 fixture.dataStore.edit {
                     it[stringPreferencesKey("destination_ids")] = "5:phone\u0000"
                     it[stringPreferencesKey("emergency_contacts")] = ""
+                    it[stringPreferencesKey("emergency_numbers")] = ""
                     it[intPreferencesKey("icon_size_dp")] = 64
-                    it[intPreferencesKey("version")] = 2
+                    it[intPreferencesKey("version")] = 3
                 }
                 assertThrows(IllegalArgumentException::class.java) {
                     runBlocking { fixture.store.load() }
@@ -103,6 +112,7 @@ class ProfileStoreInstrumentedTest {
                 it[intPreferencesKey("version")] = 1
             }
             assertEquals(Profile(listOf("phone"), 68), fixture.store.load())
+            assertEquals(3, fixture.dataStore.data.first()[intPreferencesKey("version")])
             fixture.close()
 
             val restarted = newStore(fixture.file)
@@ -111,6 +121,53 @@ class ProfileStoreInstrumentedTest {
             } finally {
                 restarted.close()
             }
+        } finally {
+            fixture.close()
+            fixture.file.delete()
+        }
+    }
+
+    @Test
+    fun realDataStoreMigratesVersionTwoPreservingContactsAndRestartsWithEmptyNumbers() = runBlocking {
+        val fixture = newStore()
+        val contact = ContactReference("lookup-v2", "+44 20 1234 5678")
+        try {
+            fixture.dataStore.edit {
+                it[stringPreferencesKey("destination_ids")] = "5:phone"
+                it[stringPreferencesKey("emergency_contacts")] = ProfileStore.encodeContacts(listOf(contact))
+                it[intPreferencesKey("icon_size_dp")] = 68
+                it[intPreferencesKey("version")] = 2
+            }
+            assertEquals(Profile(listOf("phone"), 68, listOf(contact)), fixture.store.load())
+            fixture.close()
+            val restarted = newStore(fixture.file)
+            try {
+                assertEquals(Profile(listOf("phone"), 68, listOf(contact)), restarted.store.load())
+            } finally {
+                restarted.close()
+            }
+        } finally {
+            fixture.close()
+            fixture.file.delete()
+        }
+    }
+
+    @Test
+    fun realDataStoreDoesNotMutateCorruptVersionTwoPreferences() = runBlocking {
+        val fixture = newStore()
+        try {
+            fixture.dataStore.edit {
+                it[stringPreferencesKey("destination_ids")] = "5:phone"
+                it[stringPreferencesKey("emergency_contacts")] =
+                    "14:lookup-private\u000014:+5511999999999\u000014:lookup-private\u000014:+5511999999999"
+                it[intPreferencesKey("icon_size_dp")] = 68
+                it[intPreferencesKey("version")] = 2
+            }
+            val before = fixture.dataStore.data.first().asMap().toMap()
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { fixture.store.load() }
+            }
+            assertEquals(before, fixture.dataStore.data.first().asMap().toMap())
         } finally {
             fixture.close()
             fixture.file.delete()
@@ -131,6 +188,42 @@ class ProfileStoreInstrumentedTest {
                 runBlocking { fixture.store.load() }
             }
             assertEquals(before, fixture.dataStore.data.first().asMap().toMap())
+        } finally {
+            fixture.close()
+            fixture.file.delete()
+        }
+    }
+
+    @Test
+    fun realDataStoreRejectsInvalidEmergencyPhoneValue() = runBlocking {
+        val fixture = newStore()
+        try {
+            fixture.dataStore.edit {
+                it[stringPreferencesKey("destination_ids")] = ""
+                it[stringPreferencesKey("emergency_contacts")] = ""
+                it[stringPreferencesKey("emergency_numbers")] = "6:police\u00001:+"
+                it[intPreferencesKey("icon_size_dp")] = 64
+                it[intPreferencesKey("version")] = 3
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { fixture.store.load() }
+            }
+        } finally {
+            fixture.close()
+            fixture.file.delete()
+        }
+    }
+
+    @Test
+    fun realDataStorePersistsOnlyConfiguredEmergencyCategories() = runBlocking {
+        val fixture = newStore()
+        try {
+            val expected = Profile(
+                emptyList(), 64,
+                emergencyNumbers = mapOf(EmergencyCategory.CIVIL_DEFENSE to "+55 (61) 1234-5678")
+            )
+            fixture.store.save(expected)
+            assertEquals(expected, fixture.store.load())
         } finally {
             fixture.close()
             fixture.file.delete()

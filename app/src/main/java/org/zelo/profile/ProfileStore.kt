@@ -23,11 +23,13 @@ class ProfileStore(private val dataStore: DataStore<Preferences>) {
         val snapshot = Profile(
             profile.destinationIds.toList(),
             profile.iconSizeDp,
-            profile.emergencyContacts.toList()
+            profile.emergencyContacts.toList(),
+            profile.emergencyNumbers.toMap()
         )
         dataStore.edit { preferences ->
             preferences[DESTINATIONS] = encodeIds(snapshot.destinationIds)
             preferences[EMERGENCY_CONTACTS] = encodeContacts(snapshot.emergencyContacts)
+            preferences[EMERGENCY_NUMBERS] = encodeEmergencyNumbers(snapshot.emergencyNumbers)
             preferences[ICON_SIZE] = snapshot.iconSizeDp
             preferences[VERSION] = CURRENT_VERSION
         }
@@ -36,16 +38,18 @@ class ProfileStore(private val dataStore: DataStore<Preferences>) {
     suspend fun load(): Profile? {
         var preferences = dataStore.data.first()
         if (preferences.asMap().isEmpty()) return null
-        if (preferences[VERSION] == LEGACY_VERSION) {
-            // Reject corrupt v1 snapshots before entering a transaction that could migrate them.
-            validateLegacy(preferences)
+        val initialVersion = preferences[VERSION]
+        if (initialVersion == VERSION_1 || initialVersion == VERSION_2) {
+            // Reject corrupt legacy snapshots before entering a transaction that could migrate them.
+            validateLegacy(preferences, initialVersion)
             dataStore.edit { current ->
-                if (current[VERSION] == LEGACY_VERSION) {
+                if (current[VERSION] == initialVersion) {
                     // Revalidate the transaction's current snapshot, so a concurrent change cannot
-                    // cause corrupted v1 values to be stamped as v2.
-                    validateLegacy(current)
-                    // Version 1 had no contact field. Preserve all existing profile values.
-                    current[EMERGENCY_CONTACTS] = ""
+                    // cause corrupted v1/v2 values to be stamped as v3.
+                    validateLegacy(current, initialVersion)
+                    if (initialVersion == VERSION_1) current[EMERGENCY_CONTACTS] = ""
+                    // Both legacy versions had no category phone configuration.
+                    current[EMERGENCY_NUMBERS] = ""
                     current[VERSION] = CURRENT_VERSION
                 }
             }
@@ -57,23 +61,33 @@ class ProfileStore(private val dataStore: DataStore<Preferences>) {
         val contacts = decodeContacts(
             checkNotNull(preferences[EMERGENCY_CONTACTS]) { "Missing emergency contacts" }
         )
-        return Profile(ids, size, contacts)
+        val numbers = decodeEmergencyNumbers(
+            checkNotNull(preferences[EMERGENCY_NUMBERS]) { "Missing emergency numbers" }
+        )
+        return Profile(ids, size, contacts, numbers)
     }
 
     companion object {
-        private const val LEGACY_VERSION = 1
-        private const val CURRENT_VERSION = 2
+        private const val VERSION_1 = 1
+        private const val VERSION_2 = 2
+        private const val CURRENT_VERSION = 3
         private val DESTINATIONS = stringPreferencesKey("destination_ids")
         private val EMERGENCY_CONTACTS = stringPreferencesKey("emergency_contacts")
+        private val EMERGENCY_NUMBERS = stringPreferencesKey("emergency_numbers")
         private val ICON_SIZE = intPreferencesKey("icon_size_dp")
         private val VERSION = intPreferencesKey("version")
 
         fun from(context: Context) = ProfileStore(context.profileDataStore)
 
-        private fun validateLegacy(preferences: Preferences) {
+        private fun validateLegacy(preferences: Preferences, version: Int) {
             val ids = decodeIds(checkNotNull(preferences[DESTINATIONS]) { "Missing destinations" })
             val size = checkNotNull(preferences[ICON_SIZE]) { "Missing icon size" }
-            Profile(ids, size)
+            val contacts = if (version == VERSION_2) {
+                decodeContacts(checkNotNull(preferences[EMERGENCY_CONTACTS]) { "Missing emergency contacts" })
+            } else {
+                emptyList()
+            }
+            Profile(ids, size, contacts)
         }
 
         internal fun encodeIds(ids: List<String>): String =
@@ -116,6 +130,20 @@ class ProfileStore(private val dataStore: DataStore<Preferences>) {
             val contacts = fields.chunked(2).map { ContactReference(it[0], it[1]) }
             require(contacts.distinct().size == contacts.size) { "Duplicate contact references" }
             return contacts
+        }
+
+        internal fun encodeEmergencyNumbers(numbers: Map<EmergencyCategory, String>): String =
+            encodeIds(numbers.flatMap { (category, number) -> listOf(category.storageId, number) })
+
+        internal fun decodeEmergencyNumbers(encoded: String): Map<EmergencyCategory, String> {
+            val fields = decodeIds(encoded)
+            require(fields.size % 2 == 0) { "Incomplete emergency number configuration" }
+            val numbers = LinkedHashMap<EmergencyCategory, String>()
+            fields.chunked(2).forEach { (categoryId, number) ->
+                val category = EmergencyCategory.fromStorageId(categoryId)
+                require(numbers.put(category, number) == null) { "Duplicate emergency category" }
+            }
+            return org.zelo.profile.EmergencyNumbers(numbers).values
         }
     }
 }

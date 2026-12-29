@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.zelo.profile.ContactReference
+import org.zelo.profile.EmergencyCategory
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -54,12 +55,15 @@ interface AppDestinations {
 class Profile(
     destinationIds: List<String>,
     val iconSizeDp: Int,
-    emergencyContacts: List<ContactReference> = emptyList()
+    emergencyContacts: List<ContactReference> = emptyList(),
+    emergencyNumbers: Map<EmergencyCategory, String> = emptyMap()
 ) {
     val destinationIds: List<String> =
         java.util.Collections.unmodifiableList(ArrayList(destinationIds))
     val emergencyContacts: List<ContactReference> =
         java.util.Collections.unmodifiableList(ArrayList(emergencyContacts))
+    val emergencyNumbers: Map<EmergencyCategory, String> =
+        org.zelo.profile.EmergencyNumbers(emergencyNumbers).values
 
     init {
         require(this.destinationIds.all { it.isNotBlank() })
@@ -70,12 +74,14 @@ class Profile(
 
     override fun equals(other: Any?): Boolean =
         other is Profile && destinationIds == other.destinationIds && iconSizeDp == other.iconSizeDp &&
-            emergencyContacts == other.emergencyContacts
+            emergencyContacts == other.emergencyContacts && emergencyNumbers == other.emergencyNumbers
 
-    override fun hashCode(): Int = 31 * (31 * destinationIds.hashCode() + iconSizeDp) + emergencyContacts.hashCode()
+    override fun hashCode(): Int =
+        31 * (31 * (31 * destinationIds.hashCode() + iconSizeDp) + emergencyContacts.hashCode()) +
+            emergencyNumbers.hashCode()
 
     override fun toString(): String =
-        "Profile(destinationIds=$destinationIds, iconSizeDp=$iconSizeDp, emergencyContacts=${emergencyContacts.size})"
+        "Profile(destinationIds=$destinationIds, iconSizeDp=$iconSizeDp, emergencyContacts=${emergencyContacts.size}, emergencyNumbers=${emergencyNumbers.size})"
 }
 
 data class AdminSession(val startedAtElapsedRealtime: Long, val active: Boolean = true)

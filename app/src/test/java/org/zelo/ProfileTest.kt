@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.zelo.profile.ContactReference
+import org.zelo.profile.EmergencyCategory
 
 class ProfileTest {
     @Test
@@ -73,6 +74,48 @@ class ProfileTest {
         assertThrows(UnsupportedOperationException::class.java) {
             @Suppress("UNCHECKED_CAST")
             (profile.emergencyContacts as MutableList<ContactReference>).clear()
+        }
+    }
+
+    @Test
+    fun emergencyNumberConfigurationIsOptionalAndDefensivelyCopied() {
+        val source = linkedMapOf(
+            EmergencyCategory.POLICE to "+1 (202) 555-0101",
+            EmergencyCategory.CIVIL_DEFENSE to "112 ext 4"
+        )
+        val profile = Profile(emptyList(), 64, emergencyNumbers = source)
+        source[EmergencyCategory.POLICE] = "999"
+        source[EmergencyCategory.FIRE] = "911"
+
+        assertEquals(
+            mapOf(
+                EmergencyCategory.POLICE to "+1 (202) 555-0101",
+                EmergencyCategory.CIVIL_DEFENSE to "112 ext 4"
+            ),
+            profile.emergencyNumbers
+        )
+        assertEquals(0, Profile(emptyList(), 64).emergencyNumbers.size)
+        assertFalse(profile.toString().contains("555-0101"))
+        assertThrows(UnsupportedOperationException::class.java) {
+            @Suppress("UNCHECKED_CAST")
+            (profile.emergencyNumbers as MutableMap<EmergencyCategory, String>)[EmergencyCategory.FIRE] = "911"
+        }
+    }
+
+    @Test
+    fun emergencyNumbersRequireNonWhitespaceAndAtLeastOneDigitWithoutNormalizing() {
+        assertEquals(
+            "+55 (11) 99999-9999 ramal 7",
+            Profile(
+                emptyList(), 64,
+                emergencyNumbers = mapOf(EmergencyCategory.AMBULANCE to "+55 (11) 99999-9999 ramal 7")
+            ).emergencyNumbers[EmergencyCategory.AMBULANCE]
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Profile(emptyList(), 64, emergencyNumbers = mapOf(EmergencyCategory.POLICE to "  "))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Profile(emptyList(), 64, emergencyNumbers = mapOf(EmergencyCategory.POLICE to "+"))
         }
     }
 }
