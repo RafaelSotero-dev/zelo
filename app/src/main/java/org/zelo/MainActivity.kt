@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -20,7 +21,19 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -34,6 +47,7 @@ import org.zelo.profile.ContactReference
 import org.zelo.profile.EmergencyCategory
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,6 +109,13 @@ interface PolicyAdapter {
 
 @Composable
 private fun ZeloPreview() {
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = LocalDateTime.now()
+            delay(1_000)
+        }
+    }
     MaterialTheme {
         Surface(color = androidx.compose.ui.graphics.Color(0xFFFAFAFA)) {
             Column(
@@ -102,7 +123,7 @@ private fun ZeloPreview() {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")),
+                    now.format(DateTimeFormatter.ofPattern("HH:mm")),
                     fontSize = 40.sp,
                     fontWeight = FontWeight.Bold,
                     color = androidx.compose.ui.graphics.Color(0xFF171717),
@@ -135,6 +156,7 @@ private fun ZeloPreview() {
                             onClick = {},
                             modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp)
                         ) {
+                            HomeIcon(label)
                             Text(
                                 stringResource(label),
                                 fontSize = 20.sp,
@@ -143,6 +165,8 @@ private fun ZeloPreview() {
                         }
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                TextButtonAdminPlaceholder()
                 val emergencyDescription = stringResource(R.string.emergency_accessibility)
                 Button(
                     onClick = {},
@@ -161,5 +185,28 @@ private fun ZeloPreview() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeIcon(label: Int) {
+    val icon = when (label) {
+        R.string.phone -> Icons.Filled.Call
+        R.string.whatsapp -> Icons.Filled.Chat
+        R.string.youtube -> Icons.Filled.PlayArrow
+        R.string.camera -> Icons.Filled.PhotoCamera
+        R.string.gallery -> Icons.Filled.PhotoLibrary
+        else -> Icons.Filled.Chat
+    }
+    Icon(icon, contentDescription = null, modifier = Modifier.size(32.dp))
+}
+
+@Composable
+private fun TextButtonAdminPlaceholder() {
+    androidx.compose.material3.TextButton(
+        onClick = {},
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+    ) {
+        Text(stringResource(R.string.administration_requires_pin), fontSize = 16.sp)
     }
 }
