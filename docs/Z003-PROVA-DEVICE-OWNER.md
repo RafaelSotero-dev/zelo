@@ -1,44 +1,57 @@
-# Z003 — prova de Device Owner, saída e recuperação
+# Z003 — prova de Device Owner em AVD descartável
 
-## Resultado nesta revisão
+## Limites de segurança
 
-**BLOCKED — prova em AVD ainda não executada.** Foi adicionado um
-`DeviceAdminReceiver` vazio, declarado no manifest, com `<uses-policies />`
-vazio. Isso permite verificar a mecânica de Device Owner sem implementar nem
-aplicar políticas, iniciar Lock Task ou mudar a Activity. O APK continua sendo
-uma prévia; não há fluxo da aplicação para saída/recuperação.
+O receiver existe somente em `app/src/debug` e a sobreposição debug marca o
+APK como `android:testOnly="true"`. O manifest main/release não declara
+`DeviceAdminReceiver`. O receiver não solicita políticas (`<uses-policies />`
+vazio) e não implementa Lock Task. Não usar APK debug fora de AVD descartável.
 
-Não foram executados comandos `dpm`, não foi feito provisionamento, chamada de
-emergência, nem alteração em dispositivo pessoal. Nenhum estado persistente foi
-criado. A prova deve rodar em AVD descartável isolado, uma API por vez, após
-janela de execução aprovada pelo PM.
+O harness `scripts/z003-device-owner-proof.sh API` cria AVD/ADB exclusivos,
+valida o dono do socket ADB privado, serial único, processo emulator filho,
+argumentos `-avd`/`-port`, `ro.kernel.qemu=1` e `ro.boot.qemu.avd_name` antes
+de qualquer `dpm`. Todos os comandos ADB usam `-P` privado e serial explícito;
+não acessam o servidor ADB padrão. Timeout/falha/sinal encerram apenas grupos
+próprios e removem apenas `$root/avd` se o marcador `OWNER` ainda comprova posse.
+Logs permanecem no `run=... artifacts=...` impresso.
 
-## Roteiro seguro para a prova futura
+## Resultados executados
 
-1. Criar AVD descartável API 31 ou 35 em diretório exclusivo da execução e
-   confirmar serial, versão e ausência de dados pessoais. Não usar o ADB padrão
-   de uma sessão concorrente.
-2. Instalar APK de debug e confirmar `dumpsys device_policy` sem owner. Usar
-   `adb shell dpm set-device-owner org.zelo/.Z003ProofAdminReceiver` somente no
-   AVD limpo. Parar se o comando apontar componente diferente.
-3. Confirmar em `dumpsys device_policy` que o owner é o componente esperado.
-   Como o receiver não declara políticas, ensaiar a saída da mecânica de owner
-   com `adb shell dpm remove-active-admin` nesse AVD. Se a versão negar, resetar
-   apenas o AVD descartável. Não chamar APIs de política nem ativar Lock Task.
-4. Confirmar após remoção/reset que não há Device Owner e que launcher/Activity
-   iniciam. Isso não demonstra recuperação de políticas futuras nem remoção em
-   produção.
-5. Repetir em API 31 e API 35, salvar logs sem dados pessoais e destruir apenas
-   o AVD cuja propriedade/raiz foi validada. Preservar relatórios da execução.
+O harness instala APK debug test-only, verifica ausência inicial de owner,
+provisiona exatamente `org.zelo/.Z003ProofAdminReceiver`, confirma o diagnóstico
+por `dumpsys device_policy`, executa `dpm remove-active-admin` (permitido para
+admin test-only) e verifica ausência do owner e novo launch de MainActivity.
+Nenhuma policy/Lock Task é aplicada e nenhuma chamada é iniciada.
 
-## Limitações / gates
+`remove-active-admin` nesta prova demonstra apenas remoção do admin test-only
+no AVD. **Não** demonstra a remoção de Device Owner em produção nem recuperação
+de políticas, launcher ou estado que uma implementação Z010 venha a aplicar.
+Se o comando for recusado, o harness falha e destrói somente o AVD criado; não
+substitui o resultado por uma alegação de remoção.
 
-- O receiver mínimo demonstra apenas capacidade de provisionamento como owner.
-  Não implementa adaptador de políticas, Lock Task, saída autenticada, restauração
-  de restrições/Home nem remoção de Device Owner em produção.
-- Foi evitada alteração da Activity e do Gradle; o manifest segue compatível com
-  futura integração Z010. O receiver não é recurso de provisionamento de produção.
-- Gates de compilação/unit/lint/assemble e instrumentados API 31/35 continuam
-  exigidos pelo FLUXO; este registro não os substitui.
-- Não testar discagem real de emergência. Verificar somente acesso ao discador
-  sem iniciar chamada.
+- API 31: PASS (provisionamento, diagnóstico, remoção test-only e novo launch).
+- API 35: BLOCKED no `dpm set-device-owner`, que retornou
+  `Not allowed ... because there are already some accounts on the device`,
+  apesar de AVD privado novo com `-wipe-data`. O diagnóstico auxiliar de
+  `dumpsys account` é inconsistente entre as imagens (API31 contou uma entrada e
+  passou; API35 não encontrou a forma textual consultada), então não prova a
+  causa nem invalida a precondição reportada pelo próprio DPM. O AVD foi removido pelo cleanup;
+  provisionamento/saída API 35 não foram comprovados. Não contornar a validação
+  DPM nem alterar conteúdo de sistema para forçar aceite.
+- AVDs de prova e connected-test encerrados/removidos; artefatos da prova
+  preservados em `/tmp/z003-proof-api31-1798560028-119670-10672` e
+  `/tmp/z003-proof-api35-1798559942-118369-28817`. Relatórios instrumentados
+  em `$HOME/.cache/zelo-z002/z003-connected-api31` e
+  `$HOME/.cache/zelo-z002/z003-connected-api35`.
+
+Antes de rodar nos AVDs reais, `scripts/test-z003-device-owner-proof.sh`
+substitui ferramentas por mocks e comprova que identidade QEMU incorreta impede
+qualquer `dpm`, além de limpar somente o AVD mock próprio.
+
+## Limitações e coordenação
+
+- A rodada API 35 exige diagnóstico/decisão PM; não foi considerada PASS.
+- Gates compile/unit/lint/assemble e testes instrumentados continuam necessários.
+- Nenhum teste de emergência/chamada real faz parte da prova.
+- A branch ainda se baseia em `79ebdf6`; `origin/main` avançou. Não houve merge:
+  PM/QA deve decidir e coordenar atualização antes da homologação.
