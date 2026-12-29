@@ -2,9 +2,92 @@
 # Fully mocked safety tests; never invokes an installed Android SDK or real ADB.
 set -Eeuo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ "${Z007_MOCK_SANDBOXED:-0}" != 1 ]]; then
+  bwrap="$(command -v bwrap || true)"
+  [[ -n "$bwrap" && -x "$bwrap" && -c /dev/kvm ]] || {
+    echo "bwrap plus KVM device node required for isolated mock suite" >&2; exit 1;
+  }
+  outer="$HOME/.cache/zelo-z002/z007-mock-sandbox-$(date +%s)-$$-${RANDOM}"
+  mkdir -m 700 -p "$outer/home" "$outer/gradle-home"
+  host_netns="$(readlink /proc/self/ns/net)"
+  host_pidns="$(readlink /proc/self/ns/pid)"
+  cat >"$outer/host-listener.py" <<'PY'
+import socket, sys, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0))
+s.listen(1)
+open(sys.argv[1], "w").write(str(s.getsockname()[1]))
+while True:
+    time.sleep(1)
+PY
+  python3 "$outer/host-listener.py" "$outer/listener.port" >"$outer/listener.log" 2>&1 &
+  listener_pid=$!
+  cleanup_outer() {
+    kill "$listener_pid" 2>/dev/null || true
+    wait "$listener_pid" 2>/dev/null || true
+    rm -rf -- "$outer"
+  }
+  trap cleanup_outer EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  for _ in {1..100}; do [[ -s "$outer/listener.port" ]] && break; sleep .02; done
+  [[ -s "$outer/listener.port" ]] || { echo "mock external listener failed to start" >&2; exit 1; }
+  host_listener_port="$(cat "$outer/listener.port")"
+  if "$bwrap" --die-with-parent --new-session \
+      --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts \
+      --ro-bind / / --dev /dev --dev-bind /dev/kvm /dev/kvm \
+      --proc /proc --tmpfs /tmp --tmpfs /run \
+      --bind "$outer" "$outer" \
+      --bind "$repo/app/build" "$repo/app/build" \
+      --bind "$repo/.gradle" "$repo/.gradle" \
+      --ro-bind "$(readlink -f /usr/bin/python3)" "$(readlink -f /usr/bin/python3)" \
+      --setenv HOME "$outer/home" --setenv TMPDIR "$outer" \
+      --setenv GRADLE_USER_HOME "$outer/gradle-home" \
+      --setenv Z007_MOCK_SANDBOXED 1 \
+      --setenv Z007_SANDBOX_TOKEN z007-private-bwrap-v1 \
+      --setenv Z007_SANDBOX_PIDNS "$(readlink /proc/self/ns/pid)" \
+      --setenv Z007_SANDBOX_NETNS "$(readlink /proc/self/ns/net)" \
+      --setenv Z007_EXPECT_SS_PATH "$repo/scripts/test-admin-process-restart-harness.sh" \
+      --setenv Z007_EXPECT_NETNS "$host_netns" \
+      --setenv Z007_EXPECT_PIDNS "$host_pidns" \
+      --setenv Z007_HOST_LISTEN_PORT "$host_listener_port" \
+      --chdir "$repo" /usr/bin/bash "$repo/scripts/test-admin-process-restart-harness.sh"; then
+    result=0
+  else
+    result=$?
+  fi
+  if ! kill -0 "$listener_pid" 2>/dev/null; then
+    echo "host-side mock listener was unexpectedly affected" >&2
+    result=1
+  fi
+  cleanup_outer
+  trap - EXIT INT TERM
+  exit "$result"
+fi
+[[ "$(readlink /proc/self/ns/net)" != "$Z007_EXPECT_NETNS" ]] || {
+  echo "network namespace was not isolated" >&2; exit 1;
+}
+[[ "${Z007_SANDBOX_TOKEN:-}" == "z007-private-bwrap-v1" ]] || {
+  echo "runner sandbox token missing" >&2; exit 1;
+}
+[[ "$(readlink /proc/self/ns/pid)" != "$Z007_EXPECT_PIDNS" ]] || {
+  echo "PID namespace was not isolated" >&2; exit 1;
+}
+[[ -z "$(ss -H -ltn "sport = :$Z007_HOST_LISTEN_PORT")" ]] || {
+  echo "host listener is visible inside private network namespace" >&2; exit 1;
+}
+echo "mock namespace pid=$(readlink /proc/self/ns/pid) net=$(readlink /proc/self/ns/net) ss=$(command -v ss)" >&2
 runner="$repo/scripts/run-admin-process-restart-test.sh"
 source "$repo/scripts/process-identity.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/z007-harness-mock.XXXXXX")"
+PATH="$tmp/mock:$PATH"
+export PATH
+export Z007_SANDBOX_TOKEN=z007-private-bwrap-v1
+export Z007_MOCK_SANDBOXED=1
+export Z007_SANDBOX_PIDNS="$(readlink /proc/self/ns/pid)"
+export Z007_SANDBOX_NETNS="$(readlink /proc/self/ns/net)"
+export Z007_EXPECT_SS_PATH="$tmp/mock/ss"
 external_pid=""
 trap 'rc=$?; [[ -z "$external_pid" ]] || { kill "$external_pid" 2>/dev/null || true; wait "$external_pid" 2>/dev/null || true; }; if (( rc != 0 )) || [[ "${KEEP_MOCK_TMP:-0}" == 1 ]]; then echo "mock artifacts=$tmp" >&2; else rm -rf "$tmp"; fi' EXIT
 mkdir -p "$tmp/sdk/platform-tools" "$tmp/sdk/emulator" "$tmp/sdk/cmdline-tools/12.0/bin" "$tmp/mock"
@@ -124,7 +207,7 @@ export MOCK_FOREIGN_PID="$external_pid"
 # The wrapper discovers the private server PID using a mock ss implementation.
 cat >"$tmp/mock/ss" <<'MOCK'
 #!/usr/bin/env bash
-echo "mock-ss args=[$*] mode=$MOCK_MODE port=$ANDROID_ADB_SERVER_PORT" >&2
+echo "mock-ss pid=$$ ns=$(readlink /proc/self/ns/pid) path=$0 args=[$*] mode=$MOCK_MODE" >&2
 if [[ "${MOCK_MODE:-ok}" == collision && "$*" != *-p* ]]; then
   port="${@: -1}"
   port="${port##*:}"
@@ -148,9 +231,14 @@ if [[ "$*" == *ltnp* ]]; then
   elif [[ -f "$MOCK_ROOT/stage-done" && "${MOCK_MODE:-ok}" == collision-after-stage-console &&
         "$port" == "$(cat "$MOCK_ROOT/console" 2>/dev/null)" ]]; then
     owner_pid="$MOCK_FOREIGN_PID"
+  elif [[ -f "$MOCK_ROOT/stage-done" && "${MOCK_MODE:-ok}" == collision-after-stage-transport &&
+        "$port" == "$(( $(cat "$MOCK_ROOT/console" 2>/dev/null || echo 0) + 1 ))" ]]; then
+    owner_pid="$MOCK_FOREIGN_PID"
   elif [[ "$port" == "$ANDROID_ADB_SERVER_PORT" ]]; then
     owner_pid="$(cat "$latest_run/adb.server.pid" 2>/dev/null || true)"
   elif [[ "$port" == "$(cat "$MOCK_ROOT/console" 2>/dev/null)" ]]; then
+    owner_pid="$(cat "$latest_run/emulator.child.pid" 2>/dev/null || true)"
+  elif [[ "$port" == "$(( $(cat "$MOCK_ROOT/console" 2>/dev/null || echo 0) + 1 ))" ]]; then
     owner_pid="$(cat "$latest_run/emulator.child.pid" 2>/dev/null || true)"
   fi
   pid="$owner_pid"
@@ -225,6 +313,7 @@ run_late_ownership_failure() {
 }
 run_late_ownership_failure collision-after-stage-adb
 run_late_ownership_failure collision-after-stage-console
+run_late_ownership_failure collision-after-stage-transport
 run_late_ownership_failure guardian-dead
 grep -q 'cleanup refused unverified/reused private-ADB' "$tmp/guardian-dead.log"
 latest_run="$(find "$tmp/runs" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"

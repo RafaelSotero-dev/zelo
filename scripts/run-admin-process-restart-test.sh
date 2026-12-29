@@ -4,6 +4,52 @@ set -Eeuo pipefail
 [[ $# == 1 && ( "$1" == 31 || "$1" == 35 ) ]] || { echo "usage: $0 <31|35>" >&2; exit 2; }
 api=$1
 repo="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ "${Z007_SANDBOX_TOKEN:-}" != "z007-private-bwrap-v1" ]] ||
+   [[ "$(readlink /proc/self/ns/pid)" != "${Z007_SANDBOX_PIDNS:-}" ]] ||
+   [[ "$(readlink /proc/self/ns/net)" != "${Z007_SANDBOX_NETNS:-}" ]] ||
+   [[ -z "${Z007_SANDBOX_PIDNS:-}" || -z "${Z007_SANDBOX_NETNS:-}" ]]; then
+  bwrap="$(command -v bwrap || true)"
+  [[ -n "$bwrap" && -x "$bwrap" ]] || { echo "bubblewrap is required; refusing unisolated AVD run" >&2; exit 1; }
+  [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] || {
+    echo "usable KVM device node is required; refusing unisolated AVD run" >&2; exit 1;
+  }
+  artifacts_base="${ZELO_ADMIN_TEST_ROOT:-$HOME/.cache/zelo-z002/z007-process-tests}"
+  gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+  sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.cache/zelo-z002/android-sdk}}"
+  cmdline="${ANDROID_CMDLINE_TOOLS:-12.0}"
+  java_home="${JAVA_HOME:-/home/rsotero/.cache/zelo-z002/toolchains/java/jdk-17.0.13+11}"
+  mkdir -p "$artifacts_base" "$artifacts_base/.home" "$repo/app/build" "$repo/.gradle" "$gradle_home"
+  sandbox_home="$artifacts_base/.home/run-$$-${RANDOM}"
+  mkdir -m 700 "$sandbox_home"
+  cleanup_sandbox() { rm -rf -- "$sandbox_home"; }
+  trap cleanup_sandbox EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  if "$bwrap" --die-with-parent --new-session \
+      --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts \
+      --ro-bind / / --dev /dev --dev-bind /dev/kvm /dev/kvm \
+      --proc /proc --tmpfs /tmp --tmpfs /run \
+      --bind "$repo/app/build" "$repo/app/build" \
+      --bind "$repo/.gradle" "$repo/.gradle" \
+      --bind "$gradle_home" "$gradle_home" \
+      --bind "$artifacts_base" "$artifacts_base" \
+      --ro-bind "$sdk" "$sdk" --ro-bind "$java_home" "$java_home" \
+      --setenv HOME "$sandbox_home" --setenv GRADLE_USER_HOME "$gradle_home" \
+      --setenv ANDROID_SDK_ROOT "$sdk" --setenv ANDROID_HOME "$sdk" \
+      --setenv ANDROID_CMDLINE_TOOLS "$cmdline" --setenv JAVA_HOME "$java_home" \
+      --setenv PATH "$java_home/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+      --setenv Z007_SANDBOX_TOKEN z007-private-bwrap-v1 \
+      --setenv Z007_SANDBOX_PIDNS "$(readlink /proc/self/ns/pid)" \
+      --setenv Z007_SANDBOX_NETNS "$(readlink /proc/self/ns/net)" --chdir "$repo" \
+      /usr/bin/bash "$repo/scripts/run-admin-process-restart-test.sh" "$api"; then
+    result=0
+  else
+    result=$?
+  fi
+  cleanup_sandbox
+  trap - EXIT INT TERM
+  exit "$result"
+fi
 cd "$repo"
 source "$repo/scripts/process-identity.sh"
 sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
@@ -16,6 +62,15 @@ avdmanager="$sdk/cmdline-tools/$cmdline/bin/avdmanager"
 for tool in setsid ss timeout ps tr awk grep sed sort; do
   command -v "$tool" >/dev/null || { echo "$tool required" >&2; exit 2; }
 done
+if [[ "${Z007_MOCK_SANDBOXED:-0}" == 1 ]]; then
+  [[ "$(command -v ss)" == "${Z007_EXPECT_SS_PATH:-}" ]] || {
+    echo "unexpected ss binary in mock run: $(command -v ss)" >&2; exit 1;
+  }
+  [[ "$(readlink /proc/self/ns/pid)" == "${Z007_SANDBOX_PIDNS:-}" &&
+     "$(readlink /proc/self/ns/net)" == "${Z007_SANDBOX_NETNS:-}" ]] || {
+    echo "mock run namespace identity changed" >&2; exit 1;
+  }
+fi
 
 run_id="zelo-z007-restart-api${api}-$(date +%s)-$$-${RANDOM}"
 artifacts_base="${ZELO_ADMIN_TEST_ROOT:-$HOME/.cache/zelo-z002/z007-process-tests}"
@@ -28,6 +83,7 @@ avd_home="$root/avd"
 avd="$run_id"
 adb_port=$((52000 + ($$ % 12000)))
 console_port=$((5554 + ($$ % 64) * 2))
+transport_port=$((console_port + 1))
 serial="emulator-$console_port"
 export ANDROID_AVD_HOME="$avd_home" ANDROID_SERIAL="$serial"
 export ANDROID_ADB_SERVER_PORT="$adb_port" ADB_SERVER_SOCKET="tcp:127.0.0.1:$adb_port"
@@ -84,11 +140,12 @@ server_owns_port() {
     identity_alive "$adb_server_identity"
 }
 target_ownership() {
-  identity_alive "$adb_guard_identity" &&
+    identity_alive "$adb_guard_identity" &&
     server_owns_port &&
     identity_alive "$emulator_guard_identity" &&
     identity_alive "$emulator_child_identity" &&
-    socket_owned_by_session "$console_port" "$emulator_pgid" "" "$emulator_guard_identity"
+    socket_owned_by_session "$console_port" "$emulator_pgid" "" "$emulator_guard_identity" &&
+    socket_owned_by_session "$transport_port" "$emulator_pgid" "" "$emulator_guard_identity"
 }
 stop_group() {
   local leader=$1 pgid=$2 label=$3 identity=$4 failed=0
@@ -145,7 +202,9 @@ mkdir -m 700 "$avd_home"
 avd_created=1
 printf 'no\n' | timeout --signal=TERM --kill-after=3s 90s "$avdmanager" create avd \
   -n "$avd" -k "system-images;android-${api};google_apis;x86_64" --force >"$root/avdmanager.log" 2>&1
-if ss -H -ltn "sport = :$adb_port" | grep -q . || ss -H -ltn "sport = :$console_port" | grep -q .; then
+if ss -H -ltn "sport = :$adb_port" | grep -q . ||
+   ss -H -ltn "sport = :$console_port" | grep -q . ||
+   ss -H -ltn "sport = :$transport_port" | grep -q .; then
   echo "private ADB/emulator port collision; refusing to attach" >&2
   exit 1
 fi
@@ -209,6 +268,7 @@ done
 emulator_child_identity="$(proc_snapshot "$emulator_child_pid")"
 [[ -n "$emulator_child_identity" ]] || { echo "could not capture emulator child identity" >&2; exit 1; }
 printf 'emulator_guard=%s\nemulator_child=%s\n' "$emulator_guard_identity" "$emulator_child_identity" >>"$root/identity.txt"
+printf 'adb_transport_port=%s\nconsole_port=%s\n' "$transport_port" "$console_port" >>"$root/identity.txt"
 
 verify_identity() {
   local devices args qemu avd_prop
