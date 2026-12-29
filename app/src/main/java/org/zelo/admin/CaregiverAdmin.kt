@@ -55,34 +55,45 @@ class CaregiverAdmin(
         }
     }
 
-    suspend fun authenticate(pin: CharArray): AuthResult = PROCESS_AUTH_MUTEX.withLock {
-        authenticateLocked(pin)
+    suspend fun authenticate(pin: CharArray): AuthResult {
+        // Capture before the first suspension (waiting for another admin operation).
+        val epoch = ProcessCaregiverSession.generation()
+        return PROCESS_AUTH_MUTEX.withLock {
+            authenticateLocked(pin, epoch, openSession = true)
+        }
     }
 
-    suspend fun changePin(current: CharArray, replacement: CharArray): Boolean =
-        PROCESS_AUTH_MUTEX.withLock {
-            if (authenticateLocked(current) != AuthResult.Authenticated || !validPin(replacement)) {
+    suspend fun changePin(current: CharArray, replacement: CharArray): Boolean {
+        val epoch = ProcessCaregiverSession.generation()
+        return PROCESS_AUTH_MUTEX.withLock {
+            if (authenticateLocked(current, epoch, openSession = false) != AuthResult.Authenticated ||
+                !validPin(replacement) || !ProcessCaregiverSession.beginCredentialMutation(epoch)
+            ) {
                 return@withLock false
             }
             try {
                 verifier.replace(replacement)
-                endSession()
                 true
             } catch (_: Exception) {
-                endSession()
                 false
             }
         }
+    }
 
-    suspend fun changePinInSession(replacement: CharArray): Boolean = PROCESS_AUTH_MUTEX.withLock {
-        if (!isSessionActive() || !validPin(replacement)) return@withLock false
+    suspend fun changePinInSession(replacement: CharArray): Boolean {
+        val epoch = ProcessCaregiverSession.generation()
+        return PROCESS_AUTH_MUTEX.withLock {
+        if (!validPin(replacement) ||
+            !ProcessCaregiverSession.beginCredentialMutation(
+                epoch, requireActive = true, now = clock.now(), timeoutMs = sessionTimeoutMs
+            )
+        ) return@withLock false
         try {
             verifier.replace(replacement)
-            endSession()
             true
         } catch (_: Exception) {
-            endSession()
             false
+        }
         }
     }
 
@@ -96,7 +107,7 @@ class CaregiverAdmin(
 
     fun endSession() = ProcessCaregiverSession.end()
 
-    private suspend fun authenticateLocked(pin: CharArray): AuthResult {
+    private suspend fun authenticateLocked(pin: CharArray, epoch: Long, openSession: Boolean): AuthResult {
         val now = clock.now()
         if (now < 0) return AuthResult.StorageUnavailable
         val state = try {
@@ -116,32 +127,40 @@ class CaregiverAdmin(
             PinVerification.NotConfigured -> return AuthResult.NotConfigured
             PinVerification.KeyUnavailable -> return AuthResult.RecoveryRequired
             PinVerification.Invalid -> {
+                if (!ProcessCaregiverSession.isGenerationCurrent(epoch)) return AuthResult.SessionInvalidated
                 return try {
-                    val updated = failureState.transact(now) { current ->
+                    val attemptTime = clock.now()
+                    val updated = failureState.transact(attemptTime) { current ->
                         val count = current.failures + 1
                         val delay = if (count >= maxFailures) lockoutMs(count).coerceIn(1, MAX_LOCKOUT_MS) else null
                         FailureState(
                             failures = count,
-                            lockedUntilElapsed = delay?.let { Math.addExact(now, it) },
-                            savedAtElapsed = now,
+                            lockedUntilElapsed = delay?.let { Math.addExact(attemptTime, it) },
+                            savedAtElapsed = attemptTime,
                             bootCount = current.bootCount,
                             lockoutDurationMs = delay ?: 0,
                             rearmedAfterBoot = false
                         )
                     }
-                    updated.lockedUntilElapsed?.let { AuthResult.Locked(it - now) } ?: AuthResult.Invalid
+                    updated.lockedUntilElapsed?.let { AuthResult.Locked(it - attemptTime) } ?: AuthResult.Invalid
                 } catch (_: Exception) {
                     AuthResult.StorageUnavailable
                 }
             }
             PinVerification.Valid -> {
+                if (!ProcessCaregiverSession.isGenerationCurrent(epoch)) return AuthResult.SessionInvalidated
                 try {
-                    failureState.transact(now) { FailureState.empty(now, it.bootCount) }
+                    val successTime = clock.now()
+                    failureState.transact(successTime) { FailureState.empty(successTime, it.bootCount) }
                 } catch (_: Exception) {
                     return AuthResult.StorageUnavailable
                 }
-                ProcessCaregiverSession.start(now)
-                return AuthResult.Authenticated
+                if (!openSession) return AuthResult.Authenticated
+                return if (ProcessCaregiverSession.startIfCurrent(epoch, clock.now())) {
+                    AuthResult.Authenticated
+                } else {
+                    AuthResult.SessionInvalidated
+                }
             }
         }
         error("Unreachable PIN verification result")
@@ -171,10 +190,30 @@ class CaregiverAdmin(
 private object ProcessCaregiverSession {
     private var startedAt: Long? = null
     private var lastActivityAt: Long? = null
+    private var generation = 0L
 
-    @Synchronized fun start(now: Long) {
+    @Synchronized fun generation() = generation
+
+    @Synchronized fun isGenerationCurrent(expected: Long) = expected == generation
+
+    @Synchronized fun startIfCurrent(expected: Long, now: Long): Boolean {
+        if (expected != generation) return false
         startedAt = now
         lastActivityAt = now
+        return true
+    }
+
+    /** This marks the PIN-transaction start. Later lock callbacks never wait for the transaction. */
+    @Synchronized fun beginCredentialMutation(
+        expected: Long,
+        requireActive: Boolean = false,
+        now: Long = 0,
+        timeoutMs: Long = CaregiverAdmin.SESSION_TIMEOUT_MS
+    ): Boolean {
+        if (expected != generation || (requireActive && !active(now, timeoutMs))) return false
+        startedAt = null
+        lastActivityAt = null
+        return true
     }
 
     @Synchronized fun record(now: Long, timeoutMs: Long): Boolean {
@@ -186,6 +225,7 @@ private object ProcessCaregiverSession {
     @Synchronized fun isActive(now: Long, timeoutMs: Long) = active(now, timeoutMs)
 
     @Synchronized fun end() {
+        generation++
         startedAt = null
         lastActivityAt = null
     }
@@ -218,6 +258,7 @@ sealed interface AuthResult {
     data object NotConfigured : AuthResult
     data object RecoveryRequired : AuthResult
     data object StorageUnavailable : AuthResult
+    data object SessionInvalidated : AuthResult
     data class Locked(val retryAfterMs: Long) : AuthResult
 }
 

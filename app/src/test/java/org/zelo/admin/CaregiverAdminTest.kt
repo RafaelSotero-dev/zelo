@@ -17,6 +17,24 @@ class CaregiverAdminTest {
         override suspend fun verify(pin: CharArray) =
             if (this.pin == String(pin)) PinVerification.Valid else PinVerification.Invalid
     }
+    private class GatedVerifier : Verifier() {
+        var verificationEntered: CompletableDeferred<Unit>? = null
+        var releaseVerification: CompletableDeferred<Unit>? = null
+        var replacementEntered: CompletableDeferred<Unit>? = null
+        var releaseReplacement: CompletableDeferred<Unit>? = null
+        var replacementCount = 0
+        override suspend fun verify(pin: CharArray): PinVerification {
+            verificationEntered?.complete(Unit)
+            releaseVerification?.await()
+            return super.verify(pin)
+        }
+        override suspend fun replace(pin: CharArray) {
+            replacementCount++
+            replacementEntered?.complete(Unit)
+            releaseReplacement?.await()
+            super.replace(pin)
+        }
+    }
     private class MemoryState : FailureStateStore {
         private var current: FailureState? = null
         @Synchronized fun put(state: FailureState) { current = state }
@@ -99,6 +117,64 @@ class CaregiverAdminTest {
         assertEquals(AuthResult.Locked(5_000), wrong.await())
         assertEquals(AuthResult.Locked(5_000), correct.await())
         assertFalse(setup.isSessionActive())
+    }
+
+    @Test fun lockDuringSuspendedAuthenticationInvalidatesBeforeSessionStart() = runBlocking {
+        val clock = Clock()
+        val verifier = GatedVerifier()
+        verifier.enroll("2468".toCharArray(), FailureState.empty(clock.time, 1))
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        verifier.verificationEntered = entered
+        verifier.releaseVerification = release
+        val state = MemoryState()
+        val first = CaregiverAdmin(clock, verifier, state)
+        val second = CaregiverAdmin(clock, verifier, state)
+        val auth = async { first.authenticate("2468".toCharArray()) }
+        entered.await()
+        second.onDeviceLocked() // synchronous callback: does not wait for PROCESS_AUTH_MUTEX
+        release.complete(Unit)
+        assertEquals(AuthResult.SessionInvalidated, auth.await())
+        assertFalse(first.isSessionActive())
+        assertFalse(second.isSessionActive())
+    }
+
+    @Test fun lockBeforePinCommitCancelsButLockDuringStartedReplaceDoesNotReopenSession() = runBlocking {
+        val clock = Clock()
+        val verifier = GatedVerifier()
+        verifier.enroll("2468".toCharArray(), FailureState.empty(clock.time, 1))
+        val state = MemoryState()
+        val admin = CaregiverAdmin(clock, verifier, state)
+        val second = CaregiverAdmin(clock, verifier, state)
+
+        val verifyEntered = CompletableDeferred<Unit>()
+        val releaseVerify = CompletableDeferred<Unit>()
+        verifier.verificationEntered = verifyEntered
+        verifier.releaseVerification = releaseVerify
+        val cancelledChange = async { admin.changePin("2468".toCharArray(), "1357".toCharArray()) }
+        verifyEntered.await()
+        second.onDeviceLocked()
+        releaseVerify.complete(Unit)
+        assertFalse(cancelledChange.await())
+        assertEquals(0, verifier.replacementCount)
+        assertEquals(PinVerification.Valid, verifier.verify("2468".toCharArray()))
+
+        verifier.verificationEntered = null
+        verifier.releaseVerification = null
+        assertEquals(AuthResult.Authenticated, admin.authenticate("2468".toCharArray()))
+        val replaceEntered = CompletableDeferred<Unit>()
+        val releaseReplace = CompletableDeferred<Unit>()
+        verifier.replacementEntered = replaceEntered
+        verifier.releaseReplacement = releaseReplace
+        val startedChange = async { second.changePinInSession("1357".toCharArray()) }
+        replaceEntered.await() // reached the documented PIN-transaction start boundary
+        admin.onDeviceLocked()
+        releaseReplace.complete(Unit)
+        assertTrue(startedChange.await()) // in-flight DataStore edit may commit
+        assertFalse(admin.isSessionActive())
+        assertFalse(second.isSessionActive())
+        assertEquals(PinVerification.Valid, verifier.verify("1357".toCharArray()))
+        assertEquals(1, verifier.replacementCount)
     }
 
     @Test fun storageFailureAtLoadOrCommitNeverAuthorizes() = runBlocking {
