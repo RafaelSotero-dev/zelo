@@ -176,12 +176,20 @@ class CaregiverAdmin(
         const val MAX_PIN_LENGTH = 12
         const val MAX_LOCKOUT_MS = 30_000L shl 5
 
-        fun from(context: Context) = CaregiverAdmin(
+        fun from(
+            context: Context,
+            maxFailures: Int = 5,
+            lockoutMs: (Int) -> Long = { failures ->
+                30_000L shl (failures - maxFailures).coerceIn(0, 5)
+            }
+        ) = CaregiverAdmin(
             AndroidMonotonicClock,
             KeystorePinVerifier(context),
             DataStoreFailureStateStore(context.caregiverAdminDataStore) {
                 Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
-            }
+            },
+            maxFailures = maxFailures,
+            lockoutMs = lockoutMs
         )
     }
 }
