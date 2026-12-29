@@ -34,6 +34,34 @@ class CaregiverAdminTest {
         assertEquals(AuthResult.Authenticated, admin.authenticate("2468".toCharArray()))
     }
 
+    @Test fun concurrentInstancesSerializeAttemptIncrement() {
+        val (clock, verifier, state) = fixture()
+        val setup = CaregiverAdmin(clock, verifier, state, maxFailures = 20, lockoutMs = { 10_000 })
+        setup.enroll("2468".toCharArray())
+        val workers = (1..20).map {
+            Thread { CaregiverAdmin(clock, verifier, state, maxFailures = 20, lockoutMs = { 10_000 })
+                .authenticate("0000".toCharArray()) }
+        }
+        workers.forEach(Thread::start)
+        workers.forEach(Thread::join)
+        assertEquals(AuthResult.Locked(10_000),
+            CaregiverAdmin(clock, verifier, state, maxFailures = 20, lockoutMs = { 10_000 })
+                .authenticate("2468".toCharArray()))
+    }
+
+    @Test fun attemptStorageFailureNeverAuthorizesOrSilentlyResets() {
+        val (clock, verifier, _) = fixture()
+        verifier.set("2468".toCharArray())
+        val broken = object : FailureStateStore {
+            override fun load(nowElapsed: Long): FailureState = throw IllegalStateException("corrupt")
+            override fun transact(nowElapsed: Long, update: (FailureState) -> FailureState): FailureState =
+                throw IllegalStateException("commit failed")
+        }
+        val admin = CaregiverAdmin(clock, verifier, broken)
+        assertEquals(AuthResult.StorageUnavailable, admin.authenticate("2468".toCharArray()))
+        assertFalse(admin.isSessionActive())
+    }
+
     @Test fun persistedFailuresProgressAndSurviveRecreatedAdmin() {
         val (clock, verifier, state) = fixture()
         val admin = CaregiverAdmin(clock, verifier, state, lockoutMs = { 1000L * it })
