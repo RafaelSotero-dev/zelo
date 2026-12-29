@@ -30,7 +30,7 @@ class PreviewLaunchTest {
     @Test
     fun previewShowsContentWithoutDeviceOwnerPrivilege() {
         composeRule.onNodeWithContentDescription("Telefone. Ação indisponível nesta prévia.").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("WhatsApp").assertIsDisplayed()
+        composeRule.onNodeWithText("WhatsApp").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Emergência: indisponível nesta prévia; nenhuma chamada será iniciada")
             .performScrollTo().assertIsDisplayed()
         composeRule.activity.getSystemService(DevicePolicyManager::class.java).also { manager ->
@@ -98,6 +98,7 @@ class PreviewLaunchTest {
             }
             val metrics = activity.resources.displayMetrics
             metrics.widthPixels = (320 * metrics.density).toInt()
+            metrics.densityDpi = (metrics.density * DisplayMetrics.DENSITY_DEFAULT).toInt()
             activity.resources.updateConfiguration(configuration, metrics)
             activity.window.setLayout(
                 (320 * metrics.density).toInt(),
@@ -105,14 +106,15 @@ class PreviewLaunchTest {
             )
         }
         composeRule.waitForIdle()
-        val phoneBounds = composeRule.onNodeWithContentDescription(
-            "Telefone. Ação indisponível nesta prévia."
-        ).fetchSemanticsNode().boundsInRoot
-        val whatsappBounds = composeRule.onNodeWithContentDescription(
-            "WhatsApp. Ação indisponível nesta prévia."
-        ).fetchSemanticsNode().boundsInRoot
-        assertTrue("320dp/200% deve usar uma coluna", kotlin.math.abs(phoneBounds.left - whatsappBounds.left) < 1f)
-        assertTrue("320dp/200% deve empilhar ações", whatsappBounds.top > phoneBounds.top)
+        val firstRow = rowActionTags("preview_row_0")
+        assertTrue(
+            "320dp/200% deve usar uma coluna; row0=$firstRow",
+            firstRow.contains("preview_action_Telefone") &&
+                !firstRow.contains("preview_action_WhatsApp")
+        )
+        assertTrue("320dp/200% deve empilhar ações",
+            rowActionTags("preview_row_1").contains("preview_action_WhatsApp")
+        )
         listOf("Telefone", "WhatsApp", "YouTube", "Câmera", "Galeria", "Mensagens").forEach { label ->
             composeRule.onNodeWithContentDescription("$label. Ação indisponível nesta prévia.")
                 .performScrollTo().assertIsDisplayed().assertIsNotEnabled()
@@ -133,26 +135,30 @@ class PreviewLaunchTest {
                 fontScale = 1f
                 screenWidthDp = 393
             }
-            activity.resources.updateConfiguration(configuration, activity.resources.displayMetrics)
+            val metrics = activity.resources.displayMetrics
+            metrics.widthPixels = (393 * metrics.density).toInt()
+            metrics.densityDpi = (metrics.density * DisplayMetrics.DENSITY_DEFAULT).toInt()
+            activity.resources.updateConfiguration(configuration, metrics)
             activity.window.setLayout(
-                (393 * activity.resources.displayMetrics.density).toInt(),
+                (393 * metrics.density).toInt(),
                 WindowManager.LayoutParams.MATCH_PARENT
             )
         }
         composeRule.waitForIdle()
-        val phoneBounds = composeRule.onNodeWithContentDescription(
-            "Telefone. Ação indisponível nesta prévia."
-        ).fetchSemanticsNode().boundsInRoot
-        val whatsappBounds = composeRule.onNodeWithContentDescription(
-            "WhatsApp. Ação indisponível nesta prévia."
-        ).fetchSemanticsNode().boundsInRoot
-        assertTrue("largura padrão deve posicionar a segunda ação na coluna à direita",
-            whatsappBounds.left > phoneBounds.left)
+        val firstRow = rowActionTags("preview_row_0")
+        assertTrue("largura padrão deve posicionar Telefone e WhatsApp na mesma linha: $firstRow",
+            firstRow.containsAll(setOf("preview_action_Telefone", "preview_action_WhatsApp")))
         composeRule.onNodeWithContentDescription("Telefone. Ação indisponível nesta prévia.")
             .assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithContentDescription("WhatsApp. Ação indisponível nesta prévia.")
             .assertIsDisplayed().assertIsNotEnabled()
     }
+
+    private fun rowActionTags(rowTag: String): Set<String> =
+        composeRule.onNodeWithTag(rowTag, useUnmergedTree = true)
+            .fetchSemanticsNode().children.mapNotNull { child ->
+                runCatching { child.config[SemanticsProperties.TestTag] }.getOrNull()
+            }.toSet()
 
     @Test
     fun clockShowsTimeAndAdvancesAtTheNextMinute() {

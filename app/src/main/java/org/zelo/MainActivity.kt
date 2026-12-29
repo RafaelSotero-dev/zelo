@@ -150,12 +150,13 @@ private fun ZeloPreview() {
                 )
                 val displayedLabels = labels.map { stringResource(it) }
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val twoColumns = maxWidth >= 340.dp &&
-                        androidx.compose.ui.platform.LocalConfiguration.current.fontScale < 1.75f
+                    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+                    val measuredWidth = minOf(maxWidth, configuration.screenWidthDp.dp)
+                    val twoColumns = measuredWidth >= 280.dp && configuration.fontScale < 1.75f
                     val rows = if (twoColumns) displayedLabels.chunked(2) else displayedLabels.map(::listOf)
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        rows.forEach { row ->
-                            Row(modifier = Modifier.fillMaxWidth()) {
+                    rows.forEachIndexed { rowIndex, row ->
+                            Row(modifier = Modifier.fillMaxWidth().testTag("preview_row_$rowIndex")) {
                                 row.forEach { label ->
                                 Button(
                                     onClick = {},
@@ -165,7 +166,7 @@ private fun ZeloPreview() {
                                         disabledContentColor = Color(0xFF171717)
                                     ),
                                     modifier = Modifier.weight(1f).padding(6.dp)
-                                        .heightIn(min = 84.dp).semantics {
+                                        .heightIn(min = 84.dp).testTag("preview_action_$label").semantics {
                                             contentDescription = "$label. $unavailableAction"
                                         }
                                 ) {
