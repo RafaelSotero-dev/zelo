@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Zelo</string>
     <string name="preview_title">Prévia do Zelo</string>
-    <string name="preview_description">Demonstração sem bloqueios. Toque em um aplicativo para continuar.</string>
+    <string name="preview_description">Prévia demonstrativa. Os botões abaixo não abrem aplicativos.</string>
     <string name="phone">Telefone</string>
     <string name="whatsapp">WhatsApp</string>
     <string name="youtube">YouTube</string>
@@ -16,4 +16,6 @@
     <string name="preview_data_notice">Prévia demonstrativa: nomes e destinos fictícios; ícones originais não disponíveis.</string>
     <string name="preview_icon_placeholder">•</string>
     <string name="preview_icon_accessibility">Marcador visual da prévia, não é ícone do aplicativo</string>
+    <string name="preview_action_unavailable">Ação indisponível nesta prévia.</string>
+    <string name="emergency_preview_accessibility">Emergência: indisponível nesta prévia; nenhuma chamada será iniciada</string>
 </resources>

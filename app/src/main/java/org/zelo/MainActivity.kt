@@ -33,9 +33,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
 import org.zelo.profile.ContactReference
 import org.zelo.profile.EmergencyCategory
 import java.time.LocalDateTime
@@ -110,7 +112,7 @@ private fun ZeloPreview() {
         }
     }
     MaterialTheme {
-        Surface(color = androidx.compose.ui.graphics.Color(0xFFFAFAFA)) {
+            Surface(color = Color(0xFFFAFAFA)) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -119,65 +121,76 @@ private fun ZeloPreview() {
                     now.format(DateTimeFormatter.ofPattern("HH:mm")),
                     fontSize = 40.sp,
                     fontWeight = FontWeight.Bold,
-                    color = androidx.compose.ui.graphics.Color(0xFF171717),
-                    modifier = Modifier.semantics { heading() }
+                    color = Color(0xFF171717),
+                    modifier = Modifier.testTag("preview_clock").semantics { heading() }
                 )
                 Text(
                     stringResource(R.string.preview_title),
                     fontSize = 22.sp,
-                    color = androidx.compose.ui.graphics.Color(0xFF171717),
+                    color = Color(0xFF171717),
                     modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     stringResource(R.string.preview_description),
                     fontSize = 16.sp,
-                    color = androidx.compose.ui.graphics.Color(0xFF171717)
+                    color = Color(0xFF171717)
                 )
                 Text(
                     stringResource(R.string.preview_data_notice),
                     fontSize = 14.sp,
-                    color = androidx.compose.ui.graphics.Color(0xFF171717)
+                    color = Color(0xFF171717)
                 )
                 Spacer(Modifier.height(12.dp))
                 val iconAccessibility = stringResource(R.string.preview_icon_accessibility)
+                val unavailableAction = stringResource(R.string.preview_action_unavailable)
                 val labels = listOf(
                     R.string.phone, R.string.whatsapp, R.string.youtube,
                     R.string.camera, R.string.gallery, R.string.messages
                 )
+                val displayedLabels = labels.map { stringResource(it) }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 132.dp),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(labels) { label ->
+                    items(displayedLabels) { label ->
                         Button(
                             onClick = {},
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp)
+                            enabled = false,
+                            colors = ButtonDefaults.buttonColors(
+                                disabledContainerColor = Color(0xFFE0E0E0),
+                                disabledContentColor = Color(0xFF171717)
+                            ),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp).semantics {
+                                contentDescription = "$label. $unavailableAction"
+                            }
                         ) {
                             Text(
                                 stringResource(R.string.preview_icon_placeholder),
                                 fontSize = 24.sp,
-                                color = androidx.compose.ui.graphics.Color(0xFF171717),
+                                color = Color(0xFF171717),
                                 modifier = Modifier.semantics {
                                     contentDescription = iconAccessibility
                                 }
                             )
                             Text(
-                                stringResource(label),
+                                label,
                                 fontSize = 20.sp,
-                                color = androidx.compose.ui.graphics.Color(0xFF171717)
+                                color = Color(0xFF171717)
                             )
                         }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 TextButtonAdminPlaceholder()
-                val emergencyDescription = stringResource(R.string.emergency_accessibility)
+                val emergencyDescription = stringResource(R.string.emergency_preview_accessibility)
                 Button(
                     onClick = {},
+                    enabled = false,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = androidx.compose.ui.graphics.Color(0xFF971B1B)
+                        disabledContainerColor = Color(0xFF971B1B),
+                        disabledContentColor = Color.White
                     ),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).semantics {
                         contentDescription = emergencyDescription
@@ -186,7 +199,7 @@ private fun ZeloPreview() {
                     Text(
                         stringResource(R.string.emergency),
                         fontSize = 20.sp,
-                        color = androidx.compose.ui.graphics.Color.White
+                        color = Color.White
                     )
                 }
             }

@@ -5,6 +5,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -76,5 +80,42 @@ class PreviewLaunchTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Telefone").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Emergência").assertIsDisplayed()
+    }
+
+    @Test
+    fun narrowLargeFontPreviewKeepsAllActionsVisibleByScrollingAndDisabled() {
+        composeRule.activityRule.scenario.onActivity { activity ->
+            val configuration = Configuration(activity.resources.configuration).apply {
+                fontScale = 2f
+                screenWidthDp = 320
+            }
+            val metrics = activity.resources.displayMetrics
+            metrics.widthPixels = (320 * metrics.density).toInt()
+            activity.resources.updateConfiguration(configuration, metrics)
+            activity.window.setLayout(
+                (320 * metrics.density).toInt(),
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
+        }
+        composeRule.waitForIdle()
+        listOf("Telefone", "WhatsApp", "YouTube", "Câmera", "Galeria", "Mensagens").forEach { label ->
+            composeRule.onNodeWithText(label, useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        }
+        composeRule.onNodeWithContentDescription("Emergência: indisponível nesta prévia; nenhuma chamada será iniciada")
+            .performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription(
+            "Administração indisponível nesta prévia; requer integração de PIN"
+        ).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithText("Prévia demonstrativa: nomes e destinos fictícios; ícones originais não disponíveis.")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun clockShowsTimeAndAdvancesAtTheNextMinute() {
+        val clock = composeRule.onNodeWithTag("preview_clock")
+        val initial = clock.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        composeRule.waitUntil(65_000) {
+            clock.fetchSemanticsNode().config[SemanticsProperties.Text].single().text != initial
+        }
     }
 }
