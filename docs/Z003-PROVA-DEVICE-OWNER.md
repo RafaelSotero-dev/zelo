@@ -32,21 +32,24 @@ substitui o resultado por uma alegação de remoção.
 - API 31: PASS após merge (provisionamento, diagnóstico, remoção test-only e
   novo launch); diagnóstico sanitizado não encontrou entradas visíveis de conta,
   e setup/device_provisioned já estavam completos.
-- API 35: BLOCKED no `dpm set-device-owner`, que retornou
+- API 35 Google APIs: BLOCKED no `dpm set-device-owner`, que retornou
   `Not allowed ... because there are already some accounts on the device`,
   apesar de AVD privado novo com `-wipe-data`. O diagnóstico sanitizado da
   última tentativa deu zero entradas visíveis em `dumpsys account`/`cmd account
   list`, porém `user_setup_complete=1` e `device_provisioned=1`; a imagem Google
   APIs concluiu setup automaticamente. Isso não prova ausência de contas
   internas que DPM considera, nem permite ignorar sua rejeição. O AVD foi
-   removido pelo cleanup; provisionamento/saída API 35 não foram comprovados.
-   Não alterar setup/account/security para forçar aceite.
-- API 35 AOSP/default (diagnóstico separado, **não baseline Google APIs**): PASS
-  em AVD fresco `-wipe-data`, provisionamento, leitura via
-  `dumpsys device_policy`, remoção test-only e relaunch de MainActivity. Os
-  diagnósticos sanitizados mostraram zero contas visíveis; setup também marcou
-  completo automaticamente. Isso não substitui o resultado bloqueado na imagem
-  Google APIs nem demonstra desprovisionamento de produção.
+  removido pelo cleanup; Device Owner API35 Google APIs não foi comprovado.
+  Não alterar setup/account/security para forçar aceite.
+- API 35 AOSP/default: PASS da mecânica Device Owner test-only em AVD fresco
+  `-wipe-data`: provisionamento, leitura via `dumpsys device_policy`, remoção e
+  relaunch de MainActivity. Esta prova mecânica API35 em AVD atende a condição
+  Z003 de API35 emulator segundo o PLANO. Os diagnósticos sanitizados mostraram
+  zero contas visíveis; setup também marcou completo automaticamente. Não prova
+  comportamento em Google APIs, políticas/Z010 ou desprovisionamento de
+  produção.
+  O resultado AOSP não substitui a prova Google APIs bloqueada nem o gate
+  `connectedDebugAndroidTest` Google APIs separado.
 - Imagem AOSP instalada somente no SDK isolado via
   `sdkmanager --install system-images;android-35;default;x86_64`; SDK reportou
   disponibilidade/revisão 2. `source.properties`: API 35, extension 13,
@@ -69,8 +72,11 @@ exit codes 143/130, limpeza somente do AVD mock próprio e preservação de logs
 
 ## Limitações e coordenação
 
-- A rodada Google APIs API35 permanece bloqueada e exige diagnóstico/decisão
-  PM; o PASS AOSP é diagnóstico adicional, não cobre o gate baseline.
+- A mecânica de Device Owner API35 em AVD AOSP/default passou para Z003. A
+  tentativa Google APIs API35 de Device Owner continua BLOCKED; isso não rebaixa
+  nem substitui o gate CI Google APIs. `connectedDebugAndroidTest` não valida
+  Device Owner; seus 12 testes locais API35 passaram após merge, e o gate Google
+  APIs da CI continua obrigatório.
 - O roteiro oficial Android para desenvolvimento de dedicated device instrui
   verificar que não há contas antes de `adb shell dpm set-device-owner`:
   https://developer.android.com/work/dpc/dedicated-devices/cookbook#development-setup
