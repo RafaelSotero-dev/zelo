@@ -2,11 +2,13 @@ package org.zelo.apps
 
 import android.content.ComponentName
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.drawable.ColorDrawable
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -23,6 +25,59 @@ class AppCatalogTest {
             .bufferedReader().use { it.readText() }
     }
 
+    private fun openAndInspect(app: InstalledApp, intent: Intent): String {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val uiAutomation = instrumentation.uiAutomation
+        uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
+            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        val catalog = AppCatalog(context)
+        assertEquals(intent.action, app.launchIntent.action)
+        assertEquals(intent.data, app.launchIntent.data)
+        assertTrue("Catalog.open rejected ${app.id}", catalog.open(app))
+        var activities = ""
+        var window: android.view.accessibility.AccessibilityNodeInfo? = null
+        var roots: List<android.view.accessibility.AccessibilityNodeInfo> = emptyList()
+        for (attempt in 0 until 20) {
+            activities = shell(
+                "dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity'"
+            )
+            roots = uiAutomation.windows.mapNotNull { it.root } +
+                listOfNotNull(uiAutomation.rootInActiveWindow)
+            window = roots.firstOrNull { it.packageName?.toString() == app.component.packageName }
+            if (activities.contains(app.component.packageName) &&
+                activities.contains(app.component.className) && window != null
+            ) break
+            SystemClock.sleep(500)
+        }
+        assertTrue("Selected activity is not resumed: ${app.id}; resumed=$activities",
+            activities.contains(app.component.className) && activities.contains(app.component.packageName))
+        assertNotNull(
+            "No accessibility window for selected app ${app.id}; visible roots=" +
+                roots.map { it.packageName?.toString() },
+            window
+        )
+        val visibleText = StringBuilder()
+        fun collect(node: android.view.accessibility.AccessibilityNodeInfo) {
+            node.text?.let { visibleText.append(it).append('\n') }
+            node.contentDescription?.let { visibleText.append(it).append('\n') }
+            for (index in 0 until node.childCount) node.getChild(index)?.let(::collect)
+        }
+        collect(window!!)
+        val hierarchy = visibleText.toString()
+        if (intent.data?.scheme == "tel") {
+            val expected = intent.data?.schemeSpecificPart.orEmpty()
+            if (expected.isNotEmpty()) {
+                val expectedDigits = expected.filter(Char::isDigit)
+                val visibleDigits = hierarchy.filter(Char::isDigit)
+                assertTrue("Dialed value not visible in UI hierarchy: $hierarchy",
+                    visibleDigits.contains(expectedDigits))
+            }
+        }
+        return hierarchy
+    }
+
     private fun info(packageName: String, activityName: String): ResolveInfo =
         ResolveInfo().apply {
             activityInfo = ActivityInfo().apply {
@@ -35,7 +90,7 @@ class AppCatalogTest {
         matches: List<ResolveInfo>,
         started: (Intent) -> Unit = {}
     ) = AppCatalog(
-        ActivityResolver { matches },
+        ActivityResolver { _, _ -> matches },
         { match, intent ->
             val activity = match.activityInfo ?: return@AppCatalog null
             val component = ComponentName(activity.packageName, activity.name)
@@ -67,6 +122,36 @@ class AppCatalogTest {
         assertNotEquals(apps[0].id, apps[1].id)
         assertEquals("example.one/example.one.Launcher", apps[0].id)
         assertEquals("example.two/example.two.Launcher", apps[1].id)
+    }
+
+    @Test fun launcherActivityWithoutDefaultCategoryIsIncluded() {
+        // An ACTION_MAIN/CATEGORY_LAUNCHER match does not need CATEGORY_DEFAULT.
+        val launcher = info("org.example.launcher", "org.example.launcher.Entry")
+        launcher.filter = IntentFilter().apply {
+            addAction(Intent.ACTION_MAIN)
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        var flagsObserved = -1
+        val catalog = AppCatalog(
+            ActivityResolver { intent, flags ->
+                assertEquals(Intent.ACTION_MAIN, intent.action)
+                assertTrue(intent.categories?.contains(Intent.CATEGORY_LAUNCHER) == true)
+                assertFalse(launcher.filter.hasCategory(Intent.CATEGORY_DEFAULT))
+                flagsObserved = flags
+                listOf(launcher)
+            },
+            { match, intent ->
+                val activity = match.activityInfo!!
+                val component = ComponentName(activity.packageName, activity.name)
+                InstalledApp(component.flattenToString(), component, activity.name,
+                    ColorDrawable(0), Intent(intent).setComponent(component))
+            },
+            {}
+        )
+        val selected = catalog.installedApps().single()
+        assertEquals(0, flagsObserved)
+        assertEquals("org.example.launcher/org.example.launcher.Entry", selected.id)
+        assertEquals(selected.component, selected.launchIntent.component)
     }
 
     @Test fun openingSelectionTargetsItsConcreteResolvedComponent() {
@@ -144,27 +229,33 @@ class AppCatalogTest {
             .firstOrNull()
         assumeTrue("BLOCKED: no camera handler", camera != null)
         val selected = camera!!
-        val result = shell(
-            "am start -W -n ${selected.component.flattenToString()} " +
-                "-a android.media.action.IMAGE_CAPTURE"
-        )
-        assertTrue("Camera activity failed to open: $result", result.contains("Status: ok"))
+        openAndInspect(selected, Intent("android.media.action.IMAGE_CAPTURE"))
         shell("am force-stop ${selected.component.packageName}")
     }
 
-    @Test fun dialerInterfaceCanBeOpenedWithoutPlacingCall() {
+    @Test fun manualDialerOpensWithNoPrefilledNumber() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        listOf(PhoneIntents.dial(), PhoneIntents.dial("caregiver-configured-value")).forEach { dialIntent ->
-            val dialer = AppCatalog(context).resolve(dialIntent).firstOrNull()
-            assumeTrue("BLOCKED: no ACTION_DIAL handler", dialer != null)
-            val selected = dialer!!
-            val data = dialIntent.dataString ?: ""
-            val result = shell(
-                "am start -W -n ${selected.component.flattenToString()} " +
-                    "-a android.intent.action.DIAL -d '$data'"
-            )
-            assertTrue("Dialer activity failed to open: $result", result.contains("Status: ok"))
-            shell("am force-stop ${selected.component.packageName}")
-        }
+        val intent = PhoneIntents.dial()
+        val dialer = AppCatalog(context).resolve(intent).firstOrNull()
+        assumeTrue("BLOCKED: no ACTION_DIAL handler", dialer != null)
+        val selected = dialer!!
+        assertTrue(shell("pm clear ${selected.component.packageName}").contains("Success"))
+        val hierarchy = openAndInspect(selected, intent)
+        assertFalse("Manual dialer unexpectedly contains synthetic number",
+            hierarchy.filter(Char::isDigit).contains("5550107"))
+        shell("am force-stop ${selected.component.packageName}")
+    }
+
+    @Test fun configuredDialerShowsSyntheticNumberWithoutCalling() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = PhoneIntents.dial("5550107")
+        val dialer = AppCatalog(context).resolve(intent).firstOrNull()
+        assumeTrue("BLOCKED: no ACTION_DIAL handler", dialer != null)
+        val selected = dialer!!
+        assertTrue(shell("pm clear ${selected.component.packageName}").contains("Success"))
+        val hierarchy = openAndInspect(selected, intent)
+        assertTrue("Configured synthetic test number missing from dialer UI",
+            hierarchy.filter(Char::isDigit).contains("5550107"))
+        shell("am force-stop ${selected.component.packageName}")
     }
 }

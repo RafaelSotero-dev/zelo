@@ -30,7 +30,7 @@ data class InstalledApp(
 )
 
 internal fun interface ActivityResolver {
-    fun resolve(intent: Intent): List<ResolveInfo>
+    fun resolve(intent: Intent, flags: Int): List<ResolveInfo>
 }
 
 /**
@@ -43,8 +43,8 @@ class AppCatalog internal constructor(
     private val starter: (Intent) -> Unit
 ) {
     constructor(context: Context) : this(
-        ActivityResolver { intent ->
-            context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        ActivityResolver { intent, flags ->
+            context.packageManager.queryIntentActivities(intent, flags)
         },
         { info, intent -> createInstalledApp(context, info, intent) },
         { intent -> context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -53,11 +53,12 @@ class AppCatalog internal constructor(
     /** Real installed apps from the system launcher; no manufacturer/package assumptions. */
     fun installedApps(): List<InstalledApp> {
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return concreteActivities(query)
+        return concreteActivities(query, 0)
     }
 
     /** Resolve any capability intent into concrete selectable activities. */
-    fun resolve(intent: Intent): List<InstalledApp> = concreteActivities(intent)
+    fun resolve(intent: Intent): List<InstalledApp> =
+        concreteActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
 
     fun open(app: InstalledApp): Boolean = try {
         starter(app.launchIntent)
@@ -66,9 +67,9 @@ class AppCatalog internal constructor(
         false
     }
 
-    private fun concreteActivities(intent: Intent): List<InstalledApp> {
+    private fun concreteActivities(intent: Intent, flags: Int): List<InstalledApp> {
         val matches = try {
-            resolver.resolve(intent)
+            resolver.resolve(intent, flags)
         } catch (_: RuntimeException) {
             emptyList()
         }
