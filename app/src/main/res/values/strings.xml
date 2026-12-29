@@ -11,4 +11,9 @@
     <string name="emergency">Emergência</string>
     <string name="emergency_accessibility">Emergência</string>
     <string name="administration_requires_pin">Administração (requer PIN)</string>
+    <string name="administration_unavailable">Administração indisponível nesta prévia</string>
+    <string name="administration_unavailable_accessibility">Administração indisponível nesta prévia; requer integração de PIN</string>
+    <string name="preview_data_notice">Prévia demonstrativa: nomes e destinos fictícios; ícones originais não disponíveis.</string>
+    <string name="preview_icon_placeholder">•</string>
+    <string name="preview_icon_accessibility">Marcador visual da prévia, não é ícone do aplicativo</string>
 </resources>

@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,13 +20,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -140,7 +133,13 @@ private fun ZeloPreview() {
                     fontSize = 16.sp,
                     color = androidx.compose.ui.graphics.Color(0xFF171717)
                 )
+                Text(
+                    stringResource(R.string.preview_data_notice),
+                    fontSize = 14.sp,
+                    color = androidx.compose.ui.graphics.Color(0xFF171717)
+                )
                 Spacer(Modifier.height(12.dp))
+                val iconAccessibility = stringResource(R.string.preview_icon_accessibility)
                 val labels = listOf(
                     R.string.phone, R.string.whatsapp, R.string.youtube,
                     R.string.camera, R.string.gallery, R.string.messages
@@ -156,7 +155,14 @@ private fun ZeloPreview() {
                             onClick = {},
                             modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp)
                         ) {
-                            HomeIcon(label)
+                            Text(
+                                stringResource(R.string.preview_icon_placeholder),
+                                fontSize = 24.sp,
+                                color = androidx.compose.ui.graphics.Color(0xFF171717),
+                                modifier = Modifier.semantics {
+                                    contentDescription = iconAccessibility
+                                }
+                            )
                             Text(
                                 stringResource(label),
                                 fontSize = 20.sp,
@@ -189,24 +195,15 @@ private fun ZeloPreview() {
 }
 
 @Composable
-private fun HomeIcon(label: Int) {
-    val icon = when (label) {
-        R.string.phone -> Icons.Filled.Call
-        R.string.whatsapp -> Icons.Filled.Chat
-        R.string.youtube -> Icons.Filled.PlayArrow
-        R.string.camera -> Icons.Filled.PhotoCamera
-        R.string.gallery -> Icons.Filled.PhotoLibrary
-        else -> Icons.Filled.Chat
-    }
-    Icon(icon, contentDescription = null, modifier = Modifier.size(32.dp))
-}
-
-@Composable
 private fun TextButtonAdminPlaceholder() {
-    androidx.compose.material3.TextButton(
+    val unavailableAccessibility = stringResource(R.string.administration_unavailable_accessibility)
+    TextButton(
         onClick = {},
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        enabled = false,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics {
+            contentDescription = unavailableAccessibility
+        }
     ) {
-        Text(stringResource(R.string.administration_requires_pin), fontSize = 16.sp)
+        Text(stringResource(R.string.administration_unavailable), fontSize = 16.sp)
     }
 }
