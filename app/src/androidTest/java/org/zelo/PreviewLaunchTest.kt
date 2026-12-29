@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -104,6 +105,14 @@ class PreviewLaunchTest {
             )
         }
         composeRule.waitForIdle()
+        val phoneBounds = composeRule.onNodeWithContentDescription(
+            "Telefone. Ação indisponível nesta prévia."
+        ).fetchSemanticsNode().boundsInRoot
+        val whatsappBounds = composeRule.onNodeWithContentDescription(
+            "WhatsApp. Ação indisponível nesta prévia."
+        ).fetchSemanticsNode().boundsInRoot
+        assertTrue("320dp/200% deve usar uma coluna", kotlin.math.abs(phoneBounds.left - whatsappBounds.left) < 1f)
+        assertTrue("320dp/200% deve empilhar ações", whatsappBounds.top > phoneBounds.top)
         listOf("Telefone", "WhatsApp", "YouTube", "Câmera", "Galeria", "Mensagens").forEach { label ->
             composeRule.onNodeWithContentDescription("$label. Ação indisponível nesta prévia.")
                 .performScrollTo().assertIsDisplayed().assertIsNotEnabled()
@@ -115,6 +124,34 @@ class PreviewLaunchTest {
         ).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithText("Prévia demonstrativa: nomes e destinos fictícios; ícones originais não disponíveis.")
             .performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun standardWidthUsesTwoColumns() {
+        composeRule.activityRule.scenario.onActivity { activity ->
+            val configuration = Configuration(activity.resources.configuration).apply {
+                fontScale = 1f
+                screenWidthDp = 393
+            }
+            activity.resources.updateConfiguration(configuration, activity.resources.displayMetrics)
+            activity.window.setLayout(
+                (393 * activity.resources.displayMetrics.density).toInt(),
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
+        }
+        composeRule.waitForIdle()
+        val phoneBounds = composeRule.onNodeWithContentDescription(
+            "Telefone. Ação indisponível nesta prévia."
+        ).fetchSemanticsNode().boundsInRoot
+        val whatsappBounds = composeRule.onNodeWithContentDescription(
+            "WhatsApp. Ação indisponível nesta prévia."
+        ).fetchSemanticsNode().boundsInRoot
+        assertTrue("largura padrão deve posicionar a segunda ação na coluna à direita",
+            whatsappBounds.left > phoneBounds.left)
+        composeRule.onNodeWithContentDescription("Telefone. Ação indisponível nesta prévia.")
+            .assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("WhatsApp. Ação indisponível nesta prévia.")
+            .assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test

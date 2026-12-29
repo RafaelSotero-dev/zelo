@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -147,34 +148,45 @@ private fun ZeloPreview() {
                     R.string.camera, R.string.gallery, R.string.messages
                 )
                 val displayedLabels = labels.map { stringResource(it) }
+                val twoColumns = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 380 &&
+                    androidx.compose.ui.platform.LocalConfiguration.current.fontScale < 1.75f
+                val rows = if (twoColumns) displayedLabels.chunked(2) else displayedLabels.map(::listOf)
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    displayedLabels.forEach { label ->
-                        Button(
-                            onClick = {},
-                            enabled = false,
-                            colors = ButtonDefaults.buttonColors(
-                                disabledContainerColor = Color(0xFFE0E0E0),
-                                disabledContentColor = Color(0xFF171717)
-                            ),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp).semantics {
-                                contentDescription = "$label. $unavailableAction"
-                            }
-                        ) {
-                            Text(
-                                stringResource(R.string.preview_icon_placeholder),
-                                fontSize = 24.sp,
-                                color = Color(0xFF171717),
-                                modifier = Modifier.semantics {
-                                    contentDescription = iconAccessibility
+                    rows.forEach { row ->
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            row.forEach { label ->
+                                Button(
+                                    onClick = {},
+                                    enabled = false,
+                                    colors = ButtonDefaults.buttonColors(
+                                        disabledContainerColor = Color(0xFFE0E0E0),
+                                        disabledContentColor = Color(0xFF171717)
+                                    ),
+                                    modifier = Modifier.weight(1f).padding(6.dp)
+                                        .heightIn(min = 84.dp).semantics {
+                                            contentDescription = "$label. $unavailableAction"
+                                        }
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            stringResource(R.string.preview_icon_placeholder),
+                                            fontSize = 24.sp,
+                                            color = Color(0xFF171717),
+                                            modifier = Modifier.semantics {
+                                                contentDescription = iconAccessibility
+                                            }
+                                        )
+                                        Text(
+                                            label,
+                                            fontSize = 20.sp,
+                                            color = Color(0xFF171717)
+                                        )
+                                    }
                                 }
-                            )
-                            Text(
-                                label,
-                                fontSize = 20.sp,
-                                color = Color(0xFF171717)
-                            )
+                            }
+                            if (twoColumns && row.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(4.dp))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
