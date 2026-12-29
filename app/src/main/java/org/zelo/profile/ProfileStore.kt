@@ -19,9 +19,11 @@ private val Context.profileDataStore by preferencesDataStore(name = "profile")
  */
 class ProfileStore(private val dataStore: DataStore<Preferences>) {
     suspend fun save(profile: Profile) {
+        // Revalidate a detached snapshot before entering the single DataStore transaction.
+        val snapshot = Profile(profile.destinationIds.toList(), profile.iconSizeDp)
         dataStore.edit { preferences ->
-            preferences[DESTINATIONS] = encodeIds(profile.destinationIds)
-            preferences[ICON_SIZE] = profile.iconSizeDp
+            preferences[DESTINATIONS] = encodeIds(snapshot.destinationIds)
+            preferences[ICON_SIZE] = snapshot.iconSizeDp
             preferences[VERSION] = CURRENT_VERSION
         }
     }
@@ -52,17 +54,23 @@ class ProfileStore(private val dataStore: DataStore<Preferences>) {
             while (offset < encoded.length) {
                 val separator = encoded.indexOf(':', offset)
                 require(separator > offset) { "Invalid profile encoding" }
-                val length = encoded.substring(offset, separator).toIntOrNull()
+                val lengthText = encoded.substring(offset, separator)
+                require(lengthText.all { it in '0'..'9' }) { "Invalid profile ID length" }
+                require(lengthText == "0" || lengthText[0] != '0') { "Non-canonical profile ID length" }
+                val length = lengthText.toIntOrNull()
                     ?: error("Invalid profile ID length")
                 require(length >= 0) { "Invalid profile ID length" }
                 val start = separator + 1
                 val end = start + length
                 require(end <= encoded.length) { "Truncated profile ID" }
-                result += encoded.substring(start, end)
+                val id = encoded.substring(start, end)
+                require(id.isNotBlank()) { "Empty profile destination ID" }
+                result += id
                 offset = end
                 if (offset < encoded.length) {
                     require(encoded[offset] == '\u0000') { "Invalid profile separator" }
                     offset++
+                    require(offset < encoded.length) { "Trailing profile separator" }
                 }
             }
             return result

@@ -50,11 +50,22 @@ interface AppDestinations {
     fun resume(destination: AppDestination)
 }
 
-data class Profile(val destinationIds: List<String>, val iconSizeDp: Int) {
+class Profile(destinationIds: List<String>, val iconSizeDp: Int) {
+    val destinationIds: List<String> =
+        java.util.Collections.unmodifiableList(ArrayList(destinationIds))
+
     init {
-        require(destinationIds.distinct().size == destinationIds.size)
+        require(this.destinationIds.all { it.isNotBlank() })
+        require(this.destinationIds.distinct().size == this.destinationIds.size)
         require(iconSizeDp > 0)
     }
+
+    override fun equals(other: Any?): Boolean =
+        other is Profile && destinationIds == other.destinationIds && iconSizeDp == other.iconSizeDp
+
+    override fun hashCode(): Int = 31 * destinationIds.hashCode() + iconSizeDp
+
+    override fun toString(): String = "Profile(destinationIds=$destinationIds, iconSizeDp=$iconSizeDp)"
 }
 
 data class AdminSession(val startedAtElapsedRealtime: Long, val active: Boolean = true)

@@ -11,14 +11,48 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.zelo.profile.ProfileStore
 import java.io.File
 
 class ProfileStoreTest {
+    @Test
+    fun profileDefensivelyCopiesInputAndDoesNotExposeMutableDestinations() {
+        val source = mutableListOf("phone", "messages")
+        val profile = Profile(source, 64)
+        source[0] = "corrupted"
+        source += "extra"
+
+        assertEquals(listOf("phone", "messages"), profile.destinationIds)
+        assertThrows(UnsupportedOperationException::class.java) {
+            @Suppress("UNCHECKED_CAST")
+            (profile.destinationIds as MutableList<String>).add("third")
+        }
+    }
+
+    @Test
+    fun concurrentSavesNeverPublishPartialOrInvalidProfiles() = runBlocking {
+        val (file, scope, _, store) = newStore()
+        try {
+            val profiles = (0 until 24).map {
+                Profile(listOf("app-$it", "phone"), 56 + it)
+            }
+            profiles.map { profile ->
+                async(Dispatchers.IO) { store.save(profile) }
+            }.awaitAll()
+            assertTrue(profiles.contains(store.load()))
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
     @Test
     fun persistsAndRecoversAfterStoreRestart() = runBlocking {
         val file = File.createTempFile("zelo-profile", ".preferences_pb").apply { delete() }
@@ -72,6 +106,19 @@ class ProfileStoreTest {
                 scope.cancel()
                 file.delete()
             }
+        }
+    }
+
+    @Test
+    fun decoderRejectsTrailingSeparatorAndNonCanonicalLengths() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ProfileStore.decodeIds("5:phone\u0000")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ProfileStore.decodeIds("05:phone")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ProfileStore.decodeIds("0:")
         }
     }
 

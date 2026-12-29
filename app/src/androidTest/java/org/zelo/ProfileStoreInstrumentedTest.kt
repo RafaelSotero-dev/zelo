@@ -1,0 +1,111 @@
+package org.zelo
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.zelo.profile.ProfileStore
+import java.io.File
+import java.util.UUID
+
+@RunWith(AndroidJUnit4::class)
+class ProfileStoreInstrumentedTest {
+    @Test
+    fun realDataStoreRecoversSavedProfileAfterStoreScopeRestart() = runBlocking {
+        val fixture = newStore()
+        try {
+            val expected = Profile(listOf("phone", "org.example.app"), 72)
+            fixture.store.save(expected)
+            fixture.close()
+
+            val restarted = newStore(fixture.file)
+            try {
+                assertEquals(expected, restarted.store.load())
+            } finally {
+                restarted.close()
+            }
+        } finally {
+            fixture.close()
+            fixture.file.delete()
+        }
+    }
+
+    @Test
+    fun realDataStoreRejectsPersistedDuplicateDestinations() {
+        runBlocking {
+            val fixture = newStore()
+            try {
+                fixture.dataStore.edit {
+                    it[stringPreferencesKey("destination_ids")] = "5:phone\u00005:phone"
+                    it[intPreferencesKey("icon_size_dp")] = 64
+                    it[intPreferencesKey("version")] = 1
+                }
+                assertThrows(IllegalArgumentException::class.java) {
+                    runBlocking { fixture.store.load() }
+                }
+            } finally {
+                fixture.close()
+                fixture.file.delete()
+            }
+        }
+    }
+
+    @Test
+    fun realDataStoreRejectsMalformedAndNonCanonicalPersistedEncoding() {
+        runBlocking {
+            val fixture = newStore()
+            try {
+                fixture.dataStore.edit {
+                    it[stringPreferencesKey("destination_ids")] = "5:phone\u0000"
+                    it[intPreferencesKey("icon_size_dp")] = 64
+                    it[intPreferencesKey("version")] = 1
+                }
+                assertThrows(IllegalArgumentException::class.java) {
+                    runBlocking { fixture.store.load() }
+                }
+            } finally {
+                fixture.close()
+                fixture.file.delete()
+            }
+        }
+    }
+
+    private fun newStore(file: File = newTestFile()): StoreFixture {
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val dataStore: DataStore<Preferences> =
+            PreferenceDataStoreFactory.create(scope = scope) { file }
+        return StoreFixture(file, scope, dataStore, ProfileStore(dataStore))
+    }
+
+    private fun newTestFile(): File {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.cacheDir, "profile-store-instrumented-test")
+        check(directory.mkdirs() || directory.isDirectory)
+        return File(directory, "${UUID.randomUUID()}.preferences_pb")
+    }
+
+    private data class StoreFixture(
+        val file: File,
+        val scope: CoroutineScope,
+        val dataStore: DataStore<Preferences>,
+        val store: ProfileStore
+    ) {
+        suspend fun close() {
+            scope.coroutineContext[Job]!!.cancelAndJoin()
+        }
+    }
+}
