@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Zelo</string>
     <string name="preview_title">Prévia do Zelo</string>
-    <string name="preview_description">Esta prévia não ativa bloqueios nem exige privilégios.</string>
+    <string name="preview_description">Demonstração sem bloqueios. Toque em um aplicativo para continuar.</string>
     <string name="phone">Telefone</string>
     <string name="whatsapp">WhatsApp</string>
     <string name="youtube">YouTube</string>
