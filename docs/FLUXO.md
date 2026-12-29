@@ -31,13 +31,18 @@ Na primeira checkout que contém estes arquivos, rode `sh scripts/install-hooks.
 Somente para provar morte de processo/reboot em AVD descartável, QA pode aprovar
 previamente escopo e segurança localmente e então autorizar a publicação da
 branch `task/Z007` sem PR/merge/`Zelo QA=success`. A execução remota é acionada
-manualmente no workflow Z019 do default branch e só aceita SHA que seja o HEAD
-publicado de `task/Z007`, descendente do default branch. Nenhum script da task
-é executado antes dessa confirmação. QA deve verificar a prova para o SHA exato,
-revisar ausência de bypass e repetir as duas rodadas completas; qualquer commit
-invalida a prova. Isso não relaxa nenhum gate ou aceite, não permite integrar
-status pendente/failure e não expõe secrets. Sem harness compatível, runner/KVM
-ou evidência verificável, resultado é BLOCKED (nunca PASS sintético).
+manualmente no workflow Z019 após merge no default. Z019 é validado pelas duas
+rodadas e quatro checks normais; dispatch remoto não é gate de Z019. O dispatch
+é limitado a `refs/heads/main`, valida `GITHUB_SHA` contra main remoto atual,
+e aceita apenas SHA igual ao HEAD publicado de `task/Z007`, descendente do main
+atual. Se main avançar entre jobs, falha fechada. QA deve revisar estática e
+autorizar publicação de Z007 antes do push; isso não equivale a aprovar o
+harness remoto. O harness local atual não é aprovado para GitHub-hosted e o
+workflow permanece deliberadamente PENDING/FAIL-CLOSED até contrato remoto
+isolado, sanitização de evidência e revisão QA em Z007. A prova remota é
+requisito bloqueante de Z007 pós-merge Z019, nunca PASS sintético. Qualquer
+commit invalida aprovação/evidência. Não relaxa gate QA, permite status pendente/
+failure integrado, nem expõe secrets.
 
 ## Aceite pré-PR e integração
 

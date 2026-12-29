@@ -55,21 +55,29 @@ artefatos separados por API, inclusive quando algum gate falha.
 no default branch, não é check de PR e não altera os quatro contextos acima.
 O operador fornece `task/Z007` e SHA completo; o job de autorização aceita
 somente esse nome, valida lowercase hex de 40 caracteres, exige que o SHA seja
-exatamente o HEAD remoto publicado da branch e descendente do commit do
-default branch que iniciou o workflow. Só então o segundo job faz checkout
-desse SHA exato, confirma identidade e executa o harness destructivo em runner
-GitHub-hosted efêmero, sequencialmente em API 31/35, com KVM obrigatório.
+exatamente o HEAD remoto publicado da branch e descendente do main remoto
+atual. O evento deve ter ref `refs/heads/main` e seu `GITHUB_SHA` deve ser o
+main consultado. Cada VM revalida HEAD task/main; se main avançar entre jobs,
+falha fechada. O segundo job prepara runner GitHub-hosted efêmero, sequencialmente
+em API 31/35, com KVM obrigatório.
 Actions são pinadas por SHA, permissões são apenas contents:read,
 checkout não persiste credenciais, sem secrets ou runner self-hosted.
 
-O harness de Z007 precisa existir nesse SHA. No momento de criação de Z019,
-ele ainda não existe na branch Z019; portanto não se afirma execução nem PASS.
-QA deve primeiro revisar escopo/segurança e autorizar o push de diagnóstico de
-Z007; depois dispara o workflow no default e confere SHA, dois resultados,
-logs/artifacts, ausência de skips, timeout ou falha de limpeza. Sem os dois
-resultados observáveis a prova fica BLOCKED. Qualquer commit invalida a prova.
-O workflow não executa código da task até validar a referência exata e não
-publica status QA.
+Z019 valida-se nas duas rodadas e nos quatro checks normais, sem exigir execução
+do dispatch antes de merge. QA deve revisar estática e autorizar push de
+diagnóstico Z007; o dispatch remoto, após merge Z019, é requisito bloqueante
+de Z007. O harness local atual não tem contrato remoto aprovado: o workflow
+termina fail-closed com PENDING e não executa esse código. Z007 deverá fornecer
+pré-flight no guest que confirme AVD recém-criado e único, ausência de devices
+preexistentes e ADB privado antes de qualquer comando destrutivo, sem confiança
+em nome/variável de aprovação. Deve gerar somente resumo sanitizado (SHA, API,
+run, resultado/skip/timeout/cleanup), nunca logs brutos potencialmente sensíveis.
+QA revisa esse contrato e os resultados antes de declarar PASS. Até isso, Z007
+é BLOCKED; nenhum artifact de logs é enviado. Qualquer commit invalida prova.
+O bootstrap de CI executa `scripts/test-validate-z007-proof.sh` sobre um
+repositório temporário sintético: aceita descendente e rejeita SHA ancestral,
+divergente, inválido/curto/maiúsculo, HEAD desatualizado, branch/ref erradas e
+main divergente. Isso valida somente autorização Git; não demonstra reboot real.
 
 ## Emulador temporário e limpeza
 
