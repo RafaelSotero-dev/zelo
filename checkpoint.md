@@ -8,7 +8,6 @@
 - **Z001/Z015:** módulo Kotlin/Compose e wrapper; fluxo de QA/skill.
 - **Z002:** CI com quatro checks, limpeza/AVD e gates Android.
 - **Z003:** prova debug `testOnly` em API 31 Google e API 35 AOSP. API 35 Google APIs teve bloqueio de Device Owner; não comprova provisionamento de produção, políticas nem quiosque.
-- **Z004:** prévia Home e testes de layout; TalkBack não foi ouvido/validado e retorno real pelo botão Home segue pendente.
 - **Z005:** catálogo/resolução por intents, inclusive telefonia, sem iniciar chamada.
 - **Z006:** DataStore v3 com contatos/referências e números opcionais de emergência.
 - **Z016:** requisito de tela própria de emergência formalizado, ainda não entregue.
@@ -16,7 +15,7 @@
 
 ## Estado observado nas worktrees
 
-- **Z004** (`840173f35a863397c428b428b7446e6768ba88c3`): limpa; preview/tests 29/API, não substituem TalkBack nem teste real de Home.
+- **Z004 — trabalho local não integrado** (`840173f35a863397c428b428b7446e6768ba88c3`): branch não ancestral de main; preview/tests 29/API. TalkBack não validado e retorno real pelo botão Home pendente.
 - **Z007** (`021f2b5346e12972f62ec98e0eefc2fd3f60a1bf`): alterações não commitadas preservadas; não resetar. PIN não aprovado; provas de processo e reboot pendentes.
 
 ## Pendências e retomada
