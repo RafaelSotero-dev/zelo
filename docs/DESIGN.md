@@ -13,7 +13,7 @@
 
 Material 3, fundo #FAFAFA, texto #171717, emergência #971B1B com texto branco. Margens 16 dp, espaços 12 dp, ícones originais 64 dp e rótulos a partir de 20 sp. Grade rolável, uma coluna se necessário, emergência fixa acima da navegação. Respeitar insets. Sem gestos obrigatórios para ações diárias. Ação acessível “Administração” no relógio também exige PIN.
 
-Administração: Apps e ordem → Aparência → Contatos → PIN → Manutenção → Retirar gestão. Mostrar prévia e cancelar sem salvar. Confirmar operações destrutivas separadamente. Emergência abre a interface nativa; nunca discar automaticamente.
+Administração: Apps e ordem → Aparência → Contatos → Emergência (números por categoria) → PIN → Manutenção → Retirar gestão. Mostrar prévia e cancelar sem salvar. Confirmar operações destrutivas separadamente. A tela própria de emergência, disponível sem PIN ao usuário na Home, apresenta polícia, bombeiros, ambulância e defesa civil. O cuidador configura em cada categoria o número apropriado ao país/região; não há números universais nem valores hardcoded. Tocar numa categoria configurada abre o discador nativo com o número preenchido, sem efetuar a chamada. Se a categoria não tiver número, abre o discador para digitação manual, sem pré-preenchimento. Isso não abre a tela própria no lockscreen nem contorna o keyguard; o acesso de emergência fornecido pelo sistema na tela bloqueada permanece disponível. Atalhos de contatos escolhidos mantêm confirmação antes de abrir.
 
 ## Um módulo `:app`, Kotlin e Compose
 
@@ -21,7 +21,7 @@ Administração: Apps e ordem → Aparência → Contatos → PIN → Manutenç�
 |---|---|
 | `home` | Activity HOME/DEFAULT e UI; recebe estado e envia eventos, sem decisões de política. |
 | `apps` | PackageManager, papéis padrão e intents; resolver componentes instalados, sem presumir pacotes Xiaomi/Google. |
-| `profile` | DataStore: versão, lista ordenada de IDs, tamanho e contatos. Só publicar perfil validado. |
+| `profile` | DataStore: versão, lista ordenada de IDs, tamanho, contatos e dados de emergência configurados pelo cuidador por categoria. Só publicar perfil validado; persistir dados configurados sem prescrever formato nesta fronteira. |
 | `admin` | Sessão em memória, relógio monotônico, PIN com verificador derivado com sal e proteção Keystore, atraso progressivo. Excluir segredos de backup. |
 | `policy` | DeviceAdminReceiver e adaptador DevicePolicyManager; verificar propriedade, aplicar, ler de volta e desfazer políticas próprias. |
 
