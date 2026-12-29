@@ -1,89 +1,83 @@
 package org.zelo.apps
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import android.content.pm.ResolveInfo
+import android.graphics.drawable.Drawable
 
-/** Stable IDs used by the profile. Resolve installed handlers at launch time. */
-enum class Destination(val id: String, val label: String) {
-    PHONE("phone", "Telefone"),
-    MESSAGES("messages", "Mensagens"),
-    WHATSAPP("whatsapp", "WhatsApp"),
-    YOUTUBE("youtube", "YouTube"),
-    CAMERA("camera", "Câmera"),
-    GALLERY("gallery", "Galeria"),
-    EMERGENCY("emergency", "Emergência")
-}
-
-data class CatalogEntry(
-    val destination: Destination,
-    /** May be null when no installed app can handle this destination. */
-    val intent: Intent?,
-    val available: Boolean,
-    /** True when selection among handlers is delegated to Android. */
-    val hasMultipleHandlers: Boolean
+/** A concrete installed activity, suitable for persistent profile selection. */
+data class InstalledApp(
+    val id: String,
+    val component: ComponentName,
+    val label: CharSequence,
+    val icon: Drawable,
+    val launchIntent: Intent
 )
 
-/**
- * Creates safe intents for native installed apps. No package names are assumed;
- * chooser intents let Android resolve ambiguous handlers. ACTION_DIAL never places a call.
- */
-internal fun interface HandlerResolver {
-    fun handlers(intent: Intent): List<android.content.pm.ResolveInfo>
+internal fun interface ActivityResolver {
+    fun resolve(intent: Intent): List<ResolveInfo>
 }
 
+/**
+ * Lists installed launcher activities and resolves feature intents to concrete activities.
+ * Labels/icons are provided by Android from the installed activity, not guessed by package.
+ */
 class AppCatalog internal constructor(
-    private val resolver: HandlerResolver,
+    private val resolver: ActivityResolver,
+    private val appFactory: (ResolveInfo, Intent) -> InstalledApp?,
     private val starter: (Intent) -> Unit
 ) {
-    constructor(context: Context) : this(HandlerResolver { intent ->
-        context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-    }, { intent -> context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
+    constructor(context: Context) : this(
+        ActivityResolver { intent ->
+            context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        },
+        { info, intent -> createInstalledApp(context, info, intent) },
+        { intent -> context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    )
 
-    fun entries(): List<CatalogEntry> = Destination.entries.map { destination ->
-        resolve(destination)
+    /** Real installed apps from the system launcher; no manufacturer/package assumptions. */
+    fun installedApps(): List<InstalledApp> {
+        val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return concreteActivities(query)
     }
 
-    fun resolve(destination: Destination): CatalogEntry {
-        val intent = intentFor(destination)
-        // Do not request camera permission here: the selected camera handles its own permission.
-        val handlers = query(intent)
-        val available = handlers.isNotEmpty()
-        val launchIntent = when {
-            !available -> null
-            handlers.size > 1 && destination !in setOf(Destination.PHONE, Destination.EMERGENCY) ->
-                Intent.createChooser(intent, destination.label)
-            else -> intent
-        }
-        return CatalogEntry(destination, launchIntent, available, handlers.size > 1)
-    }
+    /** Resolve any capability intent into concrete selectable activities. */
+    fun resolve(intent: Intent): List<InstalledApp> = concreteActivities(intent)
 
-    private fun query(intent: Intent): List<android.content.pm.ResolveInfo> = try {
-        resolver.handlers(intent)
+    fun open(app: InstalledApp): Boolean = try {
+        starter(app.launchIntent)
+        true
     } catch (_: RuntimeException) {
-        emptyList()
+        false
     }
 
-    private fun intentFor(destination: Destination): Intent = when (destination) {
-        Destination.PHONE -> Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))
-        Destination.EMERGENCY -> Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))
-        Destination.MESSAGES -> Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))
-        Destination.WHATSAPP -> Intent(Intent.ACTION_SEND).apply { type = "image/*" }
-        Destination.YOUTUBE -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))
-        Destination.CAMERA -> Intent("android.media.action.IMAGE_CAPTURE")
-        Destination.GALLERY -> Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
-    }
-
-    /** Start only a successfully resolved destination; missing apps are harmless. */
-    fun open(destination: Destination): Boolean {
-        val entry = resolve(destination)
-        val intent = entry.intent ?: return false
-        return try {
-            starter(intent)
-            true
+    private fun concreteActivities(intent: Intent): List<InstalledApp> {
+        val matches = try {
+            resolver.resolve(intent)
         } catch (_: RuntimeException) {
-            false
+            emptyList()
+        }
+        return matches.mapNotNull { appFactory(it, intent) }.distinctBy { it.id }
+    }
+
+    companion object {
+        private fun createInstalledApp(context: Context, info: ResolveInfo, intent: Intent): InstalledApp? {
+            val activity = info.activityInfo ?: return null
+            val component = ComponentName(activity.packageName, activity.name)
+            val launchIntent = Intent(intent).setComponent(component)
+            return try {
+                InstalledApp(
+                    id = component.flattenToString(),
+                    component = component,
+                    label = info.loadLabel(context.packageManager),
+                    icon = info.loadIcon(context.packageManager),
+                    launchIntent = launchIntent
+                )
+            } catch (_: RuntimeException) {
+                null
+            }
         }
     }
 }

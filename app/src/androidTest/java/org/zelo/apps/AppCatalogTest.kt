@@ -1,74 +1,120 @@
 package org.zelo.apps
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
+import android.graphics.drawable.ColorDrawable
+import android.app.Activity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AppCatalogTest {
-    private fun catalog(handlers: List<ResolveInfo>): AppCatalog =
-        AppCatalog(HandlerResolver { handlers }) { }
+    private fun info(packageName: String, activityName: String): ResolveInfo =
+        ResolveInfo().apply {
+            activityInfo = ActivityInfo().apply {
+                this.packageName = packageName
+                name = activityName
+            }
+        }
 
-    @Test fun missingAppIsUnavailableAndCannotLaunch() {
-        val catalog = catalog(emptyList())
-        val entry = catalog.resolve(Destination.CAMERA)
-        assertFalse(entry.available)
-        assertNull(entry.intent)
-        assertFalse(catalog.open(Destination.CAMERA))
+    private fun fakeCatalog(
+        matches: List<ResolveInfo>,
+        started: (Intent) -> Unit = {}
+    ) = AppCatalog(
+        ActivityResolver { matches },
+        { match, intent ->
+            val activity = match.activityInfo ?: return@AppCatalog null
+            val component = ComponentName(activity.packageName, activity.name)
+            InstalledApp(
+                component.flattenToString(),
+                component,
+                activity.name,
+                ColorDrawable(0),
+                Intent(intent).setComponent(component)
+            )
+        },
+        started
+    )
+
+    @Test fun absentAppReturnsEmptyCatalogAndCannotBeOpened() {
+        val catalog = fakeCatalog(emptyList())
+        val apps = catalog.resolve(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER))
+        assertTrue(apps.isEmpty())
     }
 
-    @Test fun multipleHandlersProduceAndroidChooser() {
-        val entry = catalog(listOf(ResolveInfo(), ResolveInfo())).resolve(Destination.GALLERY)
-        assertTrue(entry.available)
-        assertTrue(entry.hasMultipleHandlers)
-        assertEquals(Intent.ACTION_CHOOSER, entry.intent?.action)
-        assertEquals(Intent.ACTION_GET_CONTENT, entry.intent?.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.action)
+    @Test fun multipleHandlersRemainDistinctConcreteSelectableActivities() {
+        val matches = listOf(
+            info("example.one", "example.one.Launcher"),
+            info("example.two", "example.two.Launcher")
+        )
+        val catalog = fakeCatalog(matches)
+        val apps = catalog.resolve(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"))
+        assertEquals(2, apps.size)
+        assertNotEquals(apps[0].id, apps[1].id)
+        assertEquals("example.one/example.one.Launcher", apps[0].id)
+        assertEquals("example.two/example.two.Launcher", apps[1].id)
     }
 
-    @Test fun cameraIsResolvedWithoutRequestingCameraPermission() {
-        val entry = catalog(listOf(ResolveInfo())).resolve(Destination.CAMERA)
-        assertTrue(entry.available)
-        assertEquals("android.media.action.IMAGE_CAPTURE", entry.intent?.action)
-        assertFalse(entry.intent?.hasExtra("android.permission.CAMERA") ?: false)
+    @Test fun openingSelectionTargetsItsConcreteResolvedComponent() {
+        val app = fakeCatalog(listOf(info("example.camera", "example.camera.Entry")))
+            .resolve(Intent("android.media.action.IMAGE_CAPTURE"))
+            .single()
+        var launched: Intent? = null
+        val catalog = fakeCatalog(listOf(info("example.camera", "example.camera.Entry"))) { launched = it }
+        assertTrue(catalog.open(app))
+        assertEquals(app.component, launched?.component)
     }
 
-    @Test fun emergencyUsesDialNotCall() {
-        val entry = catalog(listOf(ResolveInfo())).resolve(Destination.EMERGENCY)
-        assertEquals(Intent.ACTION_DIAL, entry.intent?.action)
-        assertFalse(entry.intent?.action == Intent.ACTION_CALL)
-    }
-
-    @Test fun defaultResolverQueriesPlatformPackageManager() {
+    @Test fun realLauncherCatalogUsesOriginalLabelsAndIcons() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val entry = AppCatalog(context).resolve(Destination.PHONE)
-        // Device images may have no matching dialer. Whichever result, resolver returns a coherent state.
-        assertEquals(entry.intent != null, entry.available)
+        val apps = AppCatalog(context).installedApps()
+        assertTrue("AVD should expose at least Zelo or a system launcher app", apps.isNotEmpty())
+        assertTrue(apps.all { it.id == it.component.flattenToString() })
+        assertTrue(apps.all { it.label.isNotBlank() })
+        assertTrue(apps.all { it.launchIntent.component == it.component })
     }
 
-    @Test fun realCameraHandlerIsVisibleWithoutZeloCameraPermission() {
+    @Test fun realCameraHandlersDoNotRequireZeloCameraPermission() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val entry = AppCatalog(context).resolve(Destination.CAMERA)
-        assumeTrue("BLOCKED: AVD has no installed camera handler", entry.available)
-        assertEquals("android.media.action.IMAGE_CAPTURE", entry.intent?.action)
+        val resolved = AppCatalog(context).resolve(Intent("android.media.action.IMAGE_CAPTURE"))
+        assertTrue("AVD camera handler availability must be recorded", resolved.isNotEmpty())
         @Suppress("DEPRECATION")
         val requested = context.packageManager.getPackageInfo(context.packageName, 0).requestedPermissions.orEmpty()
-        assertFalse("Zelo must not request CAMERA", requested.contains("android.permission.CAMERA"))
-        assertTrue("Zelo must not hold CAMERA permission",
-            context.checkSelfPermission("android.permission.CAMERA") != android.content.pm.PackageManager.PERMISSION_GRANTED)
+        assertFalse(requested.contains("android.permission.CAMERA"))
+        assertNotEquals(android.content.pm.PackageManager.PERMISSION_GRANTED,
+            context.checkSelfPermission("android.permission.CAMERA"))
     }
 
-    @Test fun platformMultipleGalleryHandlersUseChooserWhenAvailable() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val raw = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
-        val count = context.packageManager.queryIntentActivities(raw, 0).size
-        assumeTrue("BLOCKED: AVD exposes $count gallery handler(s), not multiple", count > 1)
-        val entry = AppCatalog(context).resolve(Destination.GALLERY)
-        assertTrue(entry.hasMultipleHandlers)
-        assertEquals(Intent.ACTION_CHOOSER, entry.intent?.action)
+    @Test fun cameraCanBeOpenedWithoutZeloPermission() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val camera = AppCatalog(context)
+            .resolve(Intent("android.media.action.IMAGE_CAPTURE"))
+            .firstOrNull()
+        org.junit.Assume.assumeTrue("BLOCKED: no camera handler", camera != null)
+        val activity = instrumentation.startActivitySync(
+            camera!!.launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        assertNotNull(activity)
+        activity.finish()
+    }
+
+    @Test fun dialerInterfaceCanBeOpenedWithoutPlacingCall() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val dialer = AppCatalog(context)
+            .resolve(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:")))
+            .firstOrNull()
+        org.junit.Assume.assumeTrue("BLOCKED: no ACTION_DIAL handler", dialer != null)
+        val activity: Activity = instrumentation.startActivitySync(
+            dialer!!.launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        assertNotNull(activity)
+        activity.finish()
     }
 }
