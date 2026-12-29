@@ -31,9 +31,12 @@ serial="emulator-$console_port"
 export ANDROID_AVD_HOME="$avd_home" ANDROID_SERIAL="$serial"
 export ANDROID_ADB_SERVER_PORT="$adb_port" ADB_SERVER_SOCKET="tcp:127.0.0.1:$adb_port"
 
-adb_pid="" adb_pgid="" emulator_pid="" emulator_pgid="" gradle_pid="" gradle_pgid=""
+adb_pid="" adb_pgid="" adb_server_pid="" emulator_pid="" emulator_pgid="" emulator_child_pid=""
+gradle_pid="" gradle_pgid=""
 avd_created=0 cleanup_started=0
+gradle_wrapper="${Z007_GRADLE_WRAPPER:-$repo/gradlew}"
 adb_serial() { timeout --signal=TERM --kill-after=3s 15s "$adb" -P "$adb_port" -s "$serial" "$@"; }
+adb_serial_slow() { local seconds=$1; shift; timeout --signal=TERM --kill-after=5s "${seconds}s" "$adb" -P "$adb_port" -s "$serial" "$@"; }
 process_running() {
   local pid=$1 state
   [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || return 1
@@ -43,11 +46,16 @@ process_running() {
 server_owns_port() {
   local sockets
   sockets="$(ss -H -ltnp "sport = :$adb_port" 2>/dev/null)" || return 1
-  [[ "$sockets" == *"pid=$adb_pid,"* ]]
+  [[ -n "$adb_server_pid" && "$sockets" == *"pid=$adb_server_pid,"* ]]
 }
 stop_group() {
-  local leader=$1 pgid=$2 label=$3 failed=0
+  local leader=$1 pgid=$2 label=$3 failed=0 owner=""
   [[ -n "$leader" && -n "$pgid" ]] || return 0
+  owner="$(ps -o pgid=,sid= -p "$leader" 2>/dev/null | awk '{print $1 ":" $2}')"
+  [[ "$owner" == "$pgid:$pgid" ]] || {
+    echo "cleanup refused unverified/reused $label group=$pgid leader=$leader" >&2
+    return 1
+  }
   group_live() { ps -eo stat=,pgid= | awk -v group="$pgid" '$2 == group && $1 !~ /^Z/ {found=1} END {exit !found}'; }
   # Captured setsid PGID survives leader exit; never signal a guessed process/group.
   kill -TERM -- "-$pgid" 2>/dev/null || true
@@ -101,31 +109,65 @@ if ss -H -ltn "sport = :$adb_port" | grep -q . || ss -H -ltn "sport = :$console_
   exit 1
 fi
 
-setsid "$adb" -P "$adb_port" nodaemon server >"$root/adb.log" 2>&1 &
+export Z007_ADB_LOG="$root/adb.log"
+setsid bash -c '
+  pid_file=$1
+  shift
+  "$@" >"$Z007_ADB_LOG" 2>&1 &
+  server=$!
+  printf "%s\n" "$server" >"$pid_file"
+  wait "$server"
+  # Keep the group owner alive even if the ADB server exits unexpectedly.
+  while :; do sleep 1; done
+' z007-adb-session "$root/adb.server.pid" "$adb" -P "$adb_port" nodaemon server &
 adb_pid=$!; adb_pgid=$adb_pid
 printf '%s\n' "$adb_pid" >"$root/adb.pid"
 disown "$adb_pid" 2>/dev/null || true
+for ((i=0; i<50; i++)); do
+  [[ -s "$root/adb.server.pid" ]] && { adb_server_pid="$(cat "$root/adb.server.pid")"; break; }
+  process_running "$adb_pid" || { echo "private ADB guardian failed to start" >&2; exit 1; }
+  sleep .1
+done
+[[ -n "$adb_server_pid" ]] || { echo "private ADB server PID was not recorded" >&2; exit 1; }
 for _ in {1..50}; do
   process_running "$adb_pid" || { echo "private ADB failed to start" >&2; exit 1; }
-  ss -H -ltnp "sport = :$adb_port" 2>/dev/null | grep -F "pid=$adb_pid," >/dev/null && break
+  ss -H -ltnp "sport = :$adb_port" 2>/dev/null | grep -F "pid=$adb_server_pid," >/dev/null && break
   sleep .1
 done
 server_owns_port || { echo "ADB port ownership not proven" >&2; exit 1; }
 
-setsid "$emulator" -avd "$avd" -port "$console_port" -wipe-data -no-snapshot-load \
-  -no-snapshot-save -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
-  >"$root/emulator.log" 2>&1 &
+export Z007_EMULATOR_LOG="$root/emulator.log"
+setsid bash -c '
+  pid_file=$1
+  shift
+  "$@" >"$Z007_EMULATOR_LOG" 2>&1 &
+  emulator=$!
+  printf "%s\n" "$emulator" >"$pid_file"
+  wait "$emulator"
+  # Preserve a verifiable process-group owner if the emulator child exits early.
+  while :; do sleep 1; done
+' z007-emulator-session "$root/emulator.child.pid" "$emulator" \
+  -avd "$avd" -port "$console_port" -wipe-data -no-snapshot-load \
+  -no-snapshot-save -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect &
 emulator_pid=$!; emulator_pgid=$emulator_pid
 printf '%s\n' "$emulator_pid" >"$root/emulator.pid"
 disown "$emulator_pid" 2>/dev/null || true
+for ((i=0; i<50; i++)); do
+  [[ -s "$root/emulator.child.pid" ]] && { emulator_child_pid="$(cat "$root/emulator.child.pid")"; break; }
+  process_running "$emulator_pid" || { echo "emulator guardian failed to start" >&2; exit 1; }
+  sleep .1
+done
+[[ -n "$emulator_child_pid" ]] || { echo "emulator child PID was not recorded" >&2; exit 1; }
 
 verify_identity() {
   local devices args qemu avd_prop
   process_running "$adb_pid" && server_owns_port || { echo "private ADB identity lost" >&2; return 1; }
   devices="$(timeout --signal=TERM --kill-after=3s 15s "$adb" -P "$adb_port" devices | sed '1d;/^[[:space:]]*$/d')"
   [[ "$devices" == "$serial"$'\t'device ]] || { echo "unexpected private devices: $devices" >&2; return 1; }
-  process_running "$emulator_pid" || { echo "owned emulator process missing" >&2; return 1; }
-  args="$(tr '\0' ' ' <"/proc/$emulator_pid/cmdline")"
+  process_running "$emulator_pid" && process_running "$emulator_child_pid" || {
+    echo "owned emulator process missing" >&2; return 1;
+  }
+  args="$(tr '\0' ' ' <"/proc/$emulator_child_pid/cmdline")"
   [[ "$args" == *"-avd $avd "* && "$args" == *"-port $console_port "* ]] || {
     echo "emulator process argv identity mismatch" >&2; return 1;
   }
@@ -136,9 +178,11 @@ verify_identity() {
 }
 wait_for_boot() {
   local booted=0
-  local max_attempts="${Z007_BOOT_ATTEMPTS:-90}"
-  for ((i=0; i<max_attempts; i++)); do
-    process_running "$emulator_pid" || { echo "owned emulator exited during boot" >&2; return 1; }
+  local deadline=$((SECONDS + ${Z007_BOOT_TIMEOUT_SECONDS:-300}))
+  while (( SECONDS < deadline )); do
+    process_running "$emulator_pid" && process_running "$emulator_child_pid" || {
+      echo "owned emulator exited during boot" >&2; return 1;
+    }
     if adb_serial shell getprop sys.boot_completed 2>/dev/null | grep -q '^1'; then booted=1; break; fi
     sleep 2
   done
@@ -147,12 +191,32 @@ wait_for_boot() {
 }
 wait_for_boot
 
-setsid timeout --signal=TERM --kill-after=5s 180s ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process \
-  :app:installDebug :app:installDebugAndroidTest >"$root/install.log" 2>&1 &
+export Z007_GRADLE_RESULT_FILE="$root/gradle.exit"
+export Z007_INSTALL_LOG="$root/install.log"
+setsid bash -c '
+  result_file=$1
+  wrapper=$2
+  shift 2
+  timeout --foreground --signal=TERM --kill-after=5s 180s "$wrapper" "$@" >"$Z007_INSTALL_LOG" 2>&1
+  result=$?
+  printf "%s\n" "$result" >"$result_file"
+  # Keep the original session leader alive until the parent tears the process group down.
+  while :; do sleep 1; done
+' z007-gradle-session "$Z007_GRADLE_RESULT_FILE" "$gradle_wrapper" \
+  --no-daemon -Pkotlin.compiler.execution.strategy=in-process \
+  :app:installDebug :app:installDebugAndroidTest &
 gradle_pid=$!; gradle_pgid=$gradle_pid
+printf '%s\n' "$gradle_pid" >"$root/gradle.pid"
 disown "$gradle_pid" 2>/dev/null || true
-if ! wait "$gradle_pid"; then cat "$root/install.log" >&2; exit 1; fi
-gradle_pid=""
+gradle_ready=0
+for ((i=0; i<1900; i++)); do
+  process_running "$gradle_pid" || { echo "Gradle session supervisor exited early" >&2; exit 1; }
+  [[ -f "$Z007_GRADLE_RESULT_FILE" ]] && { gradle_ready=1; break; }
+  sleep .1
+done
+(( gradle_ready )) || { echo "Gradle install timed out; see $root/install.log" >&2; exit 1; }
+gradle_result="$(cat "$Z007_GRADLE_RESULT_FILE")"
+[[ "$gradle_result" == 0 ]] || { cat "$root/install.log" >&2; exit "$gradle_result"; }
 verify_identity
 adb_serial shell pm path org.zelo >/dev/null
 adb_serial shell pm path org.zelo.test >/dev/null
@@ -162,7 +226,7 @@ run_phase() {
   local output="$root/${method}.instrumentation.log"
   local selector="org.zelo.admin.AdminProcessRestartTest#$method"
   verify_identity
-  adb_serial shell am instrument -w -e z007_reboot_harness confirmed -e notClass '' -e class "$selector" \
+  adb_serial_slow 90 shell am instrument -w -e z007_reboot_harness confirmed -e notClass '' -e class "$selector" \
     org.zelo.test/androidx.test.runner.AndroidJUnitRunner >"$output" 2>&1 || {
       cat "$output" >&2; return 1;
     }
