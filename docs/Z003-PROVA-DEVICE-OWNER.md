@@ -7,7 +7,7 @@ APK como `android:testOnly="true"`. O manifest main/release não declara
 `DeviceAdminReceiver`. O receiver não solicita políticas (`<uses-policies />`
 vazio) e não implementa Lock Task. Não usar APK debug fora de AVD descartável.
 
-O harness `scripts/z003-device-owner-proof.sh API` cria AVD/ADB exclusivos,
+O harness `scripts/z003-device-owner-proof.sh API [google_apis|aosp]` cria AVD/ADB exclusivos,
 valida o dono do socket ADB privado, serial único, processo emulator filho,
 argumentos `-avd`/`-port`, `ro.kernel.qemu=1` e `ro.boot.qemu.avd_name` antes
 de qualquer `dpm`. Todos os comandos ADB usam `-P` privado e serial explícito;
@@ -39,11 +39,24 @@ substitui o resultado por uma alegação de remoção.
   list`, porém `user_setup_complete=1` e `device_provisioned=1`; a imagem Google
   APIs concluiu setup automaticamente. Isso não prova ausência de contas
   internas que DPM considera, nem permite ignorar sua rejeição. O AVD foi
-  removido pelo cleanup; provisionamento/saída API 35 não foram comprovados.
-  Não alterar setup/account/security para forçar aceite.
+   removido pelo cleanup; provisionamento/saída API 35 não foram comprovados.
+   Não alterar setup/account/security para forçar aceite.
+- API 35 AOSP/default (diagnóstico separado, **não baseline Google APIs**): PASS
+  em AVD fresco `-wipe-data`, provisionamento, leitura via
+  `dumpsys device_policy`, remoção test-only e relaunch de MainActivity. Os
+  diagnósticos sanitizados mostraram zero contas visíveis; setup também marcou
+  completo automaticamente. Isso não substitui o resultado bloqueado na imagem
+  Google APIs nem demonstra desprovisionamento de produção.
+- Imagem AOSP instalada somente no SDK isolado via
+  `sdkmanager --install system-images;android-35;default;x86_64`; SDK reportou
+  disponibilidade/revisão 2. `source.properties`: API 35, extension 13,
+  tag `default`, ABI `x86_64`, `Pkg.Revision=2`. SHA-256 de `system.img`:
+  `8d7b29ad96c15adb663a5a8ced7f3ea40552019626f6a4420c54dc061f569970`.
+  Não foi alterada imagem Google APIs nem configuração do dispositivo pessoal.
 - AVDs de prova e connected-test encerrados/removidos; artefatos da prova
   preservados em `/tmp/z003-proof-api31-1798560645-128579-11546` e
-  `/tmp/z003-proof-api35-1798560474-126032-7456`. Relatórios instrumentados
+  `/tmp/z003-proof-api35-1798560474-126032-7456` e AOSP
+  `/tmp/z003-proof-api35-aosp-1798561131-135636-11224`. Relatórios instrumentados
   após merge: 12 testes passaram em cada API, relatórios em
   `$HOME/.cache/zelo-z002/z003-merged-connected-api31` e
   `$HOME/.cache/zelo-z002/z003-merged-connected-api35`. Logs da prova
@@ -56,14 +69,15 @@ exit codes 143/130, limpeza somente do AVD mock próprio e preservação de logs
 
 ## Limitações e coordenação
 
-- A rodada API 35 exige diagnóstico/decisão PM; não foi considerada PASS.
+- A rodada Google APIs API35 permanece bloqueada e exige diagnóstico/decisão
+  PM; o PASS AOSP é diagnóstico adicional, não cobre o gate baseline.
 - O roteiro oficial Android para desenvolvimento de dedicated device instrui
   verificar que não há contas antes de `adb shell dpm set-device-owner`:
   https://developer.android.com/work/dpc/dedicated-devices/cookbook#development-setup
-  A documentação não orienta contornar o erro. SDK local contém apenas imagens
-  `google_apis` para API31/35, sem imagem AOSP disponível; trocar/instalar outra
-  imagem alteraria o baseline e exige decisão PM.
+  A documentação não orienta contornar o erro. A imagem SDK oficial `default`
+  API35 foi adicionada ao cache isolado como comparação, sem alterar baseline.
 - Gates compile/unit/lint/assemble e testes instrumentados continuam necessários.
 - Nenhum teste de emergência/chamada real faz parte da prova.
-- A branch ainda se baseia em `79ebdf6`; `origin/main` avançou. Não houve merge:
-  PM/QA deve decidir e coordenar atualização antes da homologação.
+- A branch foi atualizada via merge local de `origin/main` em
+  `43a5b15cf4a5855ddb92d0da63d6a39acbb5394f`; qualquer novo avanço exige nova
+  coordenação antes da homologação.

@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Disposable, privately-ADB-backed Device Owner proof. Never targets default ADB.
 set -Eeuo pipefail
-[[ $# == 1 && ( "$1" == 31 || "$1" == 35 ) ]] || {
-  echo "usage: $0 <31|35>" >&2; exit 2;
+[[ ( $# == 1 || $# == 2 ) && ( "$1" == 31 || "$1" == 35 ) ]] || {
+  echo "usage: $0 <31|35> [google_apis|aosp]" >&2; exit 2;
 }
 api=$1
+variant="${2:-google_apis}"
+if [[ "$variant" == aosp && "$api" == 35 ]]; then
+  image_variant=default
+elif [[ "$variant" == google_apis ]]; then
+  image_variant=google_apis
+else
+  echo "unsupported image variant/API: $variant/$api" >&2; exit 2
+fi
 sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 java="${JAVA_HOME:-}"
 [[ -n "$sdk" && -n "$java" ]] || { echo "isolated ANDROID_SDK_ROOT and JAVA_HOME required" >&2; exit 2; }
@@ -16,7 +24,7 @@ command -v setsid >/dev/null && command -v ss >/dev/null && command -v timeout >
   echo "setsid/ss/timeout required" >&2; exit 2;
 }
 
-run_id="z003-proof-api${api}-$(date +%s)-$$-${RANDOM}"
+run_id="z003-proof-api${api}-${variant}-$(date +%s)-$$-${RANDOM}"
 root="${Z003_RUN_ROOT:-${TMPDIR:-/tmp}/$run_id}"
 [[ ! -e "$root" ]] || { echo "refusing existing root $root" >&2; exit 1; }
 umask 077; mkdir -m 700 "$root"
@@ -79,7 +87,7 @@ cp app/build/outputs/apk/debug/app-debug.apk "$root/app-debug.apk"
 mkdir -m 700 "$avd_home"
 avd_made=1
 printf 'no\n' | timeout --signal=TERM --kill-after=5s 90s "$avdmanager" create avd \
-  -n "$avd" -k "system-images;android-${api};google_apis;x86_64" --force >"$root/avdmanager.log" 2>&1
+  -n "$avd" -k "system-images;android-${api};${image_variant};x86_64" --force >"$root/avdmanager.log" 2>&1
 
 # Fail closed if either private port is already occupied.
 if ss -H -ltn "sport = :$adb_port" | grep -q . || ss -H -ltn "sport = :$console_port" | grep -q .; then
