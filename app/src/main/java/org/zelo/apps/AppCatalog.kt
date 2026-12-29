@@ -6,6 +6,19 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.drawable.Drawable
+import android.net.Uri
+
+/** Safe user-confirmed dialer launch; never initiates a call. */
+object PhoneIntents {
+    fun dial(configuredNumber: String? = null): Intent {
+        val data = if (configuredNumber.isNullOrBlank()) {
+            Uri.parse("tel:")
+        } else {
+            Uri.fromParts("tel", configuredNumber, null)
+        }
+        return Intent(Intent.ACTION_DIAL, data)
+    }
+}
 
 /** A concrete installed activity, suitable for persistent profile selection. */
 data class InstalledApp(

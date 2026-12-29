@@ -70,6 +70,21 @@ class AppCatalogTest {
         assertEquals(app.component, launched?.component)
     }
 
+    @Test fun dialIntentWithoutConfiguredNumberOpensManualDialerOnly() {
+        val intent = PhoneIntents.dial()
+        assertEquals(Intent.ACTION_DIAL, intent.action)
+        assertEquals("tel:", intent.data.toString())
+        assertNotEquals(Intent.ACTION_CALL, intent.action)
+    }
+
+    @Test fun dialIntentUsesOnlyCallerProvidedNumberAndNeverCalls() {
+        val configured = "caregiver-configured-value"
+        val intent = PhoneIntents.dial(configured)
+        assertEquals(Intent.ACTION_DIAL, intent.action)
+        assertEquals("tel:$configured", intent.data.toString())
+        assertNotEquals(Intent.ACTION_CALL, intent.action)
+    }
+
     @Test fun realLauncherCatalogUsesOriginalLabelsAndIcons() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val apps = AppCatalog(context).installedApps()
