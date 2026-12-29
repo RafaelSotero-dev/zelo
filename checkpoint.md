@@ -16,7 +16,7 @@
 ## Estado observado nas worktrees
 
 - **Z004 — trabalho local não integrado** (`840173f35a863397c428b428b7446e6768ba88c3`): branch não ancestral de main; preview/tests 29/API. TalkBack não validado e retorno real pelo botão Home pendente.
-- **Z007** (`021f2b5346e12972f62ec98e0eefc2fd3f60a1bf`): alterações não commitadas preservadas; não resetar. PIN não aprovado; provas de processo e reboot pendentes.
+- **Z007** (`021f2b5346e12972f62ec98e0eefc2fd3f60a1bf`): alterações não commitadas preservadas; não resetar. PIN não aprovado; provas de processo e reboot pendentes. Falha ou ausência de evidência na prova de morte do processo/reboot mantém Z007 BLOCKED, nunca PASS; tasks independentes podem continuar.
 
 ## Pendências e retomada
 
