@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -148,13 +149,14 @@ private fun ZeloPreview() {
                     R.string.camera, R.string.gallery, R.string.messages
                 )
                 val displayedLabels = labels.map { stringResource(it) }
-                val twoColumns = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 380 &&
-                    androidx.compose.ui.platform.LocalConfiguration.current.fontScale < 1.75f
-                val rows = if (twoColumns) displayedLabels.chunked(2) else displayedLabels.map(::listOf)
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    rows.forEach { row ->
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            row.forEach { label ->
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val twoColumns = maxWidth >= 340.dp &&
+                        androidx.compose.ui.platform.LocalConfiguration.current.fontScale < 1.75f
+                    val rows = if (twoColumns) displayedLabels.chunked(2) else displayedLabels.map(::listOf)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        rows.forEach { row ->
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                row.forEach { label ->
                                 Button(
                                     onClick = {},
                                     enabled = false,
@@ -183,10 +185,11 @@ private fun ZeloPreview() {
                                         )
                                     }
                                 }
+                                }
+                                if (twoColumns && row.size == 1) Spacer(Modifier.weight(1f))
                             }
-                            if (twoColumns && row.size == 1) Spacer(Modifier.weight(1f))
+                            Spacer(Modifier.height(4.dp))
                         }
-                        Spacer(Modifier.height(4.dp))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
