@@ -5,14 +5,27 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.first
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
-import java.security.MessageDigest
-import java.security.SecureRandom
 
-/** PIN/session core. Session timestamps use elapsed realtime, never wall-clock time. */
+private val Context.caregiverPinDataStore by preferencesDataStore(name = "caregiver_pin_v1")
+private val Context.caregiverAttemptDataStore by preferencesDataStore(name = "caregiver_attempts_v1")
+
+/** All authentication state transitions are serialized in-process and persisted offline. */
 class CaregiverAdmin(
     private val clock: MonotonicClock,
     private val verifier: PinVerifier,
@@ -23,140 +36,180 @@ class CaregiverAdmin(
         (30_000L shl (failures - maxFailures).coerceIn(0, 5))
     }
 ) {
-    private var sessionStartedAt: Long? = null
-    private var lastActivityAt: Long? = null
-    private var persisted: FailureState? = null
-    private var failures = 0
-    private var lockedUntil: Long? = null
-    private var stateUnavailable = false
+    suspend fun hasPin(): Boolean = verifier.isConfigured()
 
-    init {
+    suspend fun enroll(pin: CharArray): Boolean = PROCESS_AUTH_MUTEX.withLock {
+        if (!validPin(pin)) return@withLock false
         try {
-            persisted = failureState.load(clock.now())
-            failures = persisted!!.failures
-            lockedUntil = persisted!!.lockedUntilElapsed
-        } catch (_: Exception) {
-            stateUnavailable = true
-        }
-    }
-
-    fun hasPin(): Boolean = verifier.isConfigured()
-
-    fun enroll(pin: CharArray): Boolean {
-        if (hasPin() || !validPin(pin) || stateUnavailable) return false
-        return try {
-            failureState.transact(clock.now()) { FailureState(0, null, clock.now(), it.bootCount) }
+            val now = clock.now()
+            val current = failureState.load(now)
+            failureState.transact(now) { FailureState.empty(now, current.bootCount) }
             verifier.enroll(pin)
             true
+        } catch (_: RecoveryNeededException) {
+            false
         } catch (_: Exception) {
             false
         }
     }
 
-    fun authenticate(pin: CharArray): AuthResult {
-        expireIfNeeded()
-        if (stateUnavailable) return AuthResult.StorageUnavailable
-        val now = clock.now()
-        try {
-            persisted = failureState.transact(now) { it }
-            failures = persisted!!.failures
-            lockedUntil = persisted!!.lockedUntilElapsed
-        } catch (_: Exception) { return AuthResult.StorageUnavailable }
-        val until = lockedUntil
-        if (until != null && now < until) return AuthResult.Locked(until - now)
-        if (!hasPin()) return AuthResult.NotConfigured
-        val verification = verifier.verify(pin)
-        if (verification == PinVerification.KeyUnavailable) return AuthResult.RecoveryRequired
-        if (verification == PinVerification.Invalid) {
-            return try {
-                val updated = failureState.transact(now) { current ->
-                    val nextFailures = current.failures + 1
-                    val untilAt = if (nextFailures >= maxFailures) now + lockoutMs(nextFailures) else null
-                    FailureState(nextFailures, untilAt, now, current.bootCount)
-                }
-                failures = updated.failures
-                lockedUntil = updated.lockedUntilElapsed
-                if (lockedUntil != null) AuthResult.Locked(lockedUntil!! - now) else AuthResult.Invalid
+    suspend fun authenticate(pin: CharArray): AuthResult = PROCESS_AUTH_MUTEX.withLock {
+        authenticateLocked(pin)
+    }
+
+    suspend fun changePin(current: CharArray, replacement: CharArray): Boolean =
+        PROCESS_AUTH_MUTEX.withLock {
+            if (authenticateLocked(current) != AuthResult.Authenticated || !validPin(replacement)) {
+                return@withLock false
+            }
+            try {
+                verifier.replace(replacement)
+                endSession()
+                true
             } catch (_: Exception) {
-                AuthResult.StorageUnavailable
+                endSession()
+                false
             }
         }
+
+    suspend fun changePinInSession(replacement: CharArray): Boolean = PROCESS_AUTH_MUTEX.withLock {
+        if (!isSessionActive() || !validPin(replacement)) return@withLock false
         try {
-            failureState.transact(now) { FailureState(0, null, now, it.bootCount) }
-        } catch (_: Exception) { return AuthResult.StorageUnavailable }
-        failures = 0
-        lockedUntil = null
-        sessionStartedAt = now
-        lastActivityAt = now
-        return AuthResult.Authenticated
-    }
-
-    fun changePin(current: CharArray, replacement: CharArray): Boolean {
-        if (authenticate(current) != AuthResult.Authenticated || !validPin(replacement)) return false
-        try { verifier.replace(replacement) } catch (_: Exception) { endSession(); return false }
-        endSession()
-        return true
-    }
-
-    fun changePinInSession(replacement: CharArray): Boolean {
-        if (!isSessionActive() || !validPin(replacement)) return false
-        try { verifier.replace(replacement) } catch (_: Exception) { endSession(); return false }
-        endSession()
-        return true
+            verifier.replace(replacement)
+            endSession()
+            true
+        } catch (_: Exception) {
+            endSession()
+            false
+        }
     }
 
     fun recordActivity(): Boolean {
-        if (!isSessionActive()) return false
-        lastActivityAt = clock.now()
-        return true
+        return ProcessCaregiverSession.record(clock.now(), sessionTimeoutMs)
     }
 
     fun onDeviceLocked() = endSession()
 
-    fun isSessionActive(): Boolean {
-        expireIfNeeded()
-        return sessionStartedAt != null
-    }
+    fun isSessionActive(): Boolean = ProcessCaregiverSession.isActive(clock.now(), sessionTimeoutMs)
 
-    fun endSession() {
-        sessionStartedAt = null
-        lastActivityAt = null
-    }
+    fun endSession() = ProcessCaregiverSession.end()
 
-    private fun expireIfNeeded() {
-        val started = sessionStartedAt ?: return
-        val last = lastActivityAt ?: return endSession()
+    private suspend fun authenticateLocked(pin: CharArray): AuthResult {
         val now = clock.now()
-        if (now < started || now < last || now - last >= sessionTimeoutMs) endSession()
+        if (now < 0) return AuthResult.StorageUnavailable
+        val state = try {
+            failureState.load(now)
+        } catch (_: Exception) {
+            return AuthResult.StorageUnavailable
+        }
+        state.lockedUntilElapsed?.let { if (now < it) return AuthResult.Locked(it - now) }
+
+        val verification = try {
+            if (!verifier.isConfigured()) return AuthResult.NotConfigured
+            verifier.verify(pin)
+        } catch (_: Exception) {
+            return AuthResult.StorageUnavailable
+        }
+        when (verification) {
+            PinVerification.NotConfigured -> return AuthResult.NotConfigured
+            PinVerification.KeyUnavailable -> return AuthResult.RecoveryRequired
+            PinVerification.Invalid -> {
+                return try {
+                    val updated = failureState.transact(now) { current ->
+                        val count = current.failures + 1
+                        val delay = if (count >= maxFailures) lockoutMs(count).coerceIn(1, MAX_LOCKOUT_MS) else null
+                        FailureState(
+                            failures = count,
+                            lockedUntilElapsed = delay?.let { Math.addExact(now, it) },
+                            savedAtElapsed = now,
+                            bootCount = current.bootCount,
+                            lockoutDurationMs = delay ?: 0,
+                            rearmedAfterBoot = false
+                        )
+                    }
+                    updated.lockedUntilElapsed?.let { AuthResult.Locked(it - now) } ?: AuthResult.Invalid
+                } catch (_: Exception) {
+                    AuthResult.StorageUnavailable
+                }
+            }
+            PinVerification.Valid -> {
+                try {
+                    failureState.transact(now) { FailureState.empty(now, it.bootCount) }
+                } catch (_: Exception) {
+                    return AuthResult.StorageUnavailable
+                }
+                ProcessCaregiverSession.start(now)
+                return AuthResult.Authenticated
+            }
+        }
+        error("Unreachable PIN verification result")
     }
 
     private fun validPin(pin: CharArray) =
         pin.size in MIN_PIN_LENGTH..MAX_PIN_LENGTH && pin.all { it in '0'..'9' }
 
     companion object {
+        private val PROCESS_AUTH_MUTEX = Mutex()
         const val SESSION_TIMEOUT_MS = 120_000L
         const val MIN_PIN_LENGTH = 4
         const val MAX_PIN_LENGTH = 12
+        const val MAX_LOCKOUT_MS = 30_000L shl 5
 
         fun from(context: Context) = CaregiverAdmin(
             AndroidMonotonicClock,
             KeystorePinVerifier(context),
-            try {
-                SharedPreferencesFailureStateStore(context)
-            } catch (_: Exception) {
-                UnavailableFailureStateStore
+            DataStoreFailureStateStore(context.caregiverAttemptDataStore) {
+                Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
             }
         )
     }
 }
 
+/** One in-process caregiver session shared by admin facade instances. */
+private object ProcessCaregiverSession {
+    private var startedAt: Long? = null
+    private var lastActivityAt: Long? = null
+
+    @Synchronized fun start(now: Long) {
+        startedAt = now
+        lastActivityAt = now
+    }
+
+    @Synchronized fun record(now: Long, timeoutMs: Long): Boolean {
+        if (!active(now, timeoutMs)) return false
+        lastActivityAt = now
+        return true
+    }
+
+    @Synchronized fun isActive(now: Long, timeoutMs: Long) = active(now, timeoutMs)
+
+    @Synchronized fun end() {
+        startedAt = null
+        lastActivityAt = null
+    }
+
+    private fun active(now: Long, timeoutMs: Long): Boolean {
+        val started = startedAt ?: return false
+        val last = lastActivityAt ?: run {
+            end()
+            return false
+        }
+        if (now < started || now < last || now - last >= timeoutMs) {
+            end()
+            return false
+        }
+        return true
+    }
+}
+
 fun interface MonotonicClock { fun now(): Long }
 
-/** Android elapsedRealtime is monotonic and includes sleep; never use wall-clock time here. */
+/** Android elapsedRealtime is monotonic and includes sleep; civil time is never used. */
 object AndroidMonotonicClock : MonotonicClock {
     override fun now(): Long = SystemClock.elapsedRealtime()
 }
 
+/** Non-authenticated storage/key outcomes are explicit for Z008 diagnostics/recovery integration. */
 sealed interface AuthResult {
     data object Authenticated : AuthResult
     data object Invalid : AuthResult
@@ -167,191 +220,279 @@ sealed interface AuthResult {
 }
 
 interface PinVerifier {
-    fun isConfigured(): Boolean
-    fun set(pin: CharArray)
-    fun matches(pin: CharArray): Boolean
-    fun verify(pin: CharArray): PinVerification = if (matches(pin)) PinVerification.Valid else PinVerification.Invalid
-    fun enroll(pin: CharArray) = set(pin)
-    fun replace(pin: CharArray) = set(pin)
+    suspend fun isConfigured(): Boolean
+    suspend fun enroll(pin: CharArray)
+    suspend fun replace(pin: CharArray)
+    suspend fun verify(pin: CharArray): PinVerification
 }
 
-enum class PinVerification { Valid, Invalid, KeyUnavailable }
+enum class PinVerification { Valid, Invalid, NotConfigured, KeyUnavailable }
+class RecoveryNeededException : IllegalStateException()
 
 data class FailureState(
     val failures: Int,
     val lockedUntilElapsed: Long?,
     val savedAtElapsed: Long,
-    val bootCount: Int = 0
-)
-interface FailureStateStore {
-    /** Process-local atomic operation; cross-process callers are deliberately unsupported.
-     * A new Android boot clears elapsed-time lockout/counters, so lockout never spans reboots.
-     */
-    fun transact(nowElapsed: Long, update: (FailureState) -> FailureState): FailureState
-    fun load(nowElapsed: Long): FailureState
-}
-
-private object UnavailableFailureStateStore : FailureStateStore {
-    override fun load(nowElapsed: Long): FailureState = error("Attempt state unavailable")
-    override fun transact(nowElapsed: Long, update: (FailureState) -> FailureState): FailureState =
-        error("Attempt state unavailable")
-}
-
-class InMemoryFailureStateStore : FailureStateStore {
-    private var state: FailureState? = null
-    @Synchronized override fun load(nowElapsed: Long): FailureState {
-        val saved = state ?: return FailureState(0, null, nowElapsed, 0)
-        if (nowElapsed < saved.savedAtElapsed) {
-            return FailureState(0, null, nowElapsed, 0).also { state = it }
-        }
-        return saved
-    }
-    @Synchronized override fun transact(nowElapsed: Long, update: (FailureState) -> FailureState): FailureState {
-        val current = load(nowElapsed)
-        val next = update(current)
-        state = next
-        return next
-    }
-}
-
-/** Commits only attempt metadata, never PIN, salt, verifier, or personal data. */
-class SharedPreferencesFailureStateStore(context: Context) : FailureStateStore {
-    private val prefs = context.getSharedPreferences("caregiver_attempt_state", Context.MODE_PRIVATE)
-    private val bootCount = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
-        .takeIf { it >= 0 } ?: error("Boot identity unavailable")
-    override fun load(nowElapsed: Long): FailureState = synchronized(PROCESS_LOCK) { read(nowElapsed) }
-
-    override fun transact(nowElapsed: Long, update: (FailureState) -> FailureState): FailureState =
-        synchronized(PROCESS_LOCK) {
-            val current = read(nowElapsed)
-            val next = update(current)
-            require(next.failures in 0..MAX_FAILURES && next.savedAtElapsed >= 0)
-            require(next.lockedUntilElapsed == null ||
-                (next.lockedUntilElapsed >= next.savedAtElapsed &&
-                    next.lockedUntilElapsed - next.savedAtElapsed <= MAX_LOCKOUT_MS))
-            persist(next.copy(bootCount = bootCount))
-            next.copy(bootCount = bootCount)
-        }
-
-    private fun read(nowElapsed: Long): FailureState {
-        if (!prefs.contains(FAILURES)) return FailureState(0, null, nowElapsed, bootCount)
-        try {
-            check(prefs.contains(SAVED_AT) && prefs.contains(LOCKED_UNTIL) && prefs.contains(BOOT_COUNT)) {
-                "Attempt state incomplete"
-            }
-            val savedAt = prefs.getLong(SAVED_AT, -1)
-            val failures = prefs.getInt(FAILURES, -1)
-            val savedBoot = prefs.getInt(BOOT_COUNT, -1)
-            val until = prefs.getLong(LOCKED_UNTIL, NO_LOCK).let { if (it == NO_LOCK) null else it }
-            if (savedBoot < 0 || savedBoot != bootCount || nowElapsed < savedAt) {
-                // Reboot ends the bounded lockout and resets counters; no durable lockout spans boots.
-                val reset = FailureState(0, null, nowElapsed, bootCount)
-                persist(reset)
-                return reset
-            }
-            if (failures !in 0..MAX_FAILURES || savedAt < 0 ||
-                (until != null && (until < savedAt || until - savedAt > MAX_LOCKOUT_MS))
-            ) throw IllegalStateException("Attempt state corrupt")
-            return FailureState(failures, until, savedAt, savedBoot)
-        } catch (e: Exception) {
-            throw IllegalStateException("Attempt state unavailable", e)
-        }
-    }
-
-    private fun persist(state: FailureState) {
-        check(prefs.edit()
-            .putInt(FAILURES, state.failures)
-            .putLong(LOCKED_UNTIL, state.lockedUntilElapsed ?: NO_LOCK)
-            .putLong(SAVED_AT, state.savedAtElapsed)
-            .putInt(BOOT_COUNT, state.bootCount)
-            .commit())
-    }
-
+    val bootCount: Int,
+    val lockoutDurationMs: Long = 0,
+    val rearmedAfterBoot: Boolean = false
+) {
     companion object {
-        /** Serializes all instances in this app process; Android's preferences do not coordinate processes. */
-        private val PROCESS_LOCK = Any()
-        private const val FAILURES = "failures"
-        private const val LOCKED_UNTIL = "locked_until_elapsed"
-        private const val SAVED_AT = "saved_at_elapsed"
-        private const val BOOT_COUNT = "boot_count"
-        private const val NO_LOCK = -1L
-        private const val MAX_FAILURES = 10_000
-        private const val MAX_LOCKOUT_MS = 30_000L shl 5
+        fun empty(now: Long, boot: Int) = FailureState(0, null, now, boot)
     }
+}
+
+interface FailureStateStore {
+    suspend fun load(nowElapsed: Long): FailureState
+    suspend fun transact(nowElapsed: Long, update: (FailureState) -> FailureState): FailureState
 }
 
 /**
- * Stores only a random salt and HMAC verifier. The HMAC key is non-exportable and kept in
- * Android Keystore; deleting/loss of that key causes verification failure, never PIN bypass.
- * Preferences are deliberately single-process: the process-wide monitor serializes store objects
- * in this app process. Android SharedPreferences does not provide cross-process transactions.
+ * Preferences DataStore edit is a serialized atomic transaction. It is intentionally single-process;
+ * CaregiverAdmin additionally serializes the entire check/verify/update sequence with a process Mutex.
+ * On boot change an active lockout is rearmed once for at most its stored bounded duration. A second
+ * reboot during that lockout clears only the active delay and preserves the failure count, preventing
+ * repeated reboot from extending the lockout indefinitely. Time receding without BOOT_COUNT changing
+ * is corruption and fails closed. Since elapsedRealtime stops over power-off, exact off-time cannot be
+ * measured without wall time; the rearmed value is the bounded remainder at the last persisted check.
  */
-class KeystorePinVerifier(context: Context) : PinVerifier {
-    private val prefs = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-    private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-
-    override fun isConfigured() = prefs.contains(SALT) || prefs.contains(VERIFIER)
-
-    override fun set(pin: CharArray) {
-        check(!prefs.contains(SALT) && !prefs.contains(VERIFIER)) {
-            "PIN verifier already exists; explicit recovery required"
-        }
-        writeVerifier(pin)
+class DataStoreFailureStateStore(
+    private val dataStore: DataStore<Preferences>,
+    private val bootCount: () -> Int
+) : FailureStateStore {
+    override suspend fun load(nowElapsed: Long): FailureState {
+        return transact(nowElapsed) { it }
     }
 
-    override fun replace(pin: CharArray) {
-        check(prefs.contains(SALT) && prefs.contains(VERIFIER)) {
-            "PIN verifier unavailable; explicit recovery required"
+    override suspend fun transact(
+        nowElapsed: Long,
+        update: (FailureState) -> FailureState
+    ): FailureState {
+        val boot = bootCount().takeIf { it >= 0 } ?: error("Boot identity unavailable")
+        var result: FailureState? = null
+        dataStore.edit { preferences ->
+            val stored = if (preferences.asMap().isEmpty()) {
+                FailureState.empty(nowElapsed, boot)
+            } else {
+                decode(preferences)
+            }
+            val current = transitionBootAndExpire(stored, nowElapsed, boot)
+            val next = update(current).copy(bootCount = boot)
+            validate(next, nowElapsed)
+            preferences.clear()
+            preferences[FAILURES] = next.failures
+            preferences[SAVED_AT] = next.savedAtElapsed
+            preferences[BOOT_COUNT] = next.bootCount
+            preferences[LOCKED_UNTIL] = next.lockedUntilElapsed ?: NO_LOCK
+            preferences[LOCKOUT_DURATION] = next.lockoutDurationMs
+            preferences[REARMED] = next.rearmedAfterBoot
+            result = next
         }
-        // One SharedPreferences editor transaction replaces both values; previous pair survives
-        // if commit fails. The same Keystore HMAC key is never silently recreated here.
-        writeVerifier(pin)
+        return checkNotNull(result)
     }
 
-    private fun writeVerifier(pin: CharArray) {
-        val salt = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
-        var mac: ByteArray? = null
+    private fun transitionBootAndExpire(
+        state: FailureState,
+        now: Long,
+        currentBoot: Int
+    ): FailureState {
+        check(state.failures in 0..MAX_FAILURES)
+        check(state.savedAtElapsed >= 0 && state.bootCount >= 0)
+        check(state.lockoutDurationMs in 0..CaregiverAdmin.MAX_LOCKOUT_MS)
+        state.lockedUntilElapsed?.let {
+            check(it >= state.savedAtElapsed && it - state.savedAtElapsed <= CaregiverAdmin.MAX_LOCKOUT_MS)
+            check(state.lockoutDurationMs > 0)
+        } ?: check(state.lockoutDurationMs == 0L)
+        check(state.bootCount >= 0) { "Invalid boot count" }
+        if (state.bootCount != currentBoot) {
+            val rearm = state.lockedUntilElapsed != null && !state.rearmedAfterBoot
+            val duration = if (rearm) state.lockoutDurationMs.coerceIn(0, CaregiverAdmin.MAX_LOCKOUT_MS) else 0
+            return state.copy(
+                lockedUntilElapsed = if (rearm && duration > 0) now + duration else null,
+                savedAtElapsed = now,
+                bootCount = currentBoot,
+                lockoutDurationMs = duration,
+                rearmedAfterBoot = true
+            )
+        }
+        validate(state, now, allowExpiredLockout = true)
+        if (state.lockedUntilElapsed != null && now >= state.lockedUntilElapsed) {
+            return state.copy(
+                lockedUntilElapsed = null,
+                savedAtElapsed = now,
+                lockoutDurationMs = 0
+            )
+        }
+        state.lockedUntilElapsed?.let { until ->
+            return state.copy(savedAtElapsed = now, lockoutDurationMs = until - now)
+        }
+        return state
+    }
+
+    private fun decode(preferences: Preferences): FailureState {
+        check(preferences.contains(FAILURES) && preferences.contains(SAVED_AT) &&
+            preferences.contains(BOOT_COUNT) && preferences.contains(LOCKED_UNTIL) &&
+            preferences.contains(LOCKOUT_DURATION) && preferences.contains(REARMED)) {
+            "Incomplete attempt state"
+        }
+        val rawUntil = preferences[LOCKED_UNTIL]!!
+        return FailureState(
+            failures = preferences[FAILURES]!!,
+            lockedUntilElapsed = rawUntil.takeUnless { it == NO_LOCK },
+            savedAtElapsed = preferences[SAVED_AT]!!,
+            bootCount = preferences[BOOT_COUNT]!!,
+            lockoutDurationMs = preferences[LOCKOUT_DURATION]!!,
+            rearmedAfterBoot = preferences[REARMED]!!
+        )
+    }
+
+    private fun validate(state: FailureState, now: Long, allowExpiredLockout: Boolean = false) {
+        check(state.failures in 0..MAX_FAILURES)
+        check(state.savedAtElapsed >= 0 && state.bootCount >= 0)
+        check(now >= state.savedAtElapsed) { "Monotonic clock receded without boot change" }
+        check(state.lockoutDurationMs in 0..CaregiverAdmin.MAX_LOCKOUT_MS)
+        state.lockedUntilElapsed?.let {
+            if (!allowExpiredLockout) check(it >= now) { "Expired lockout must be cleared transactionally" }
+            check(it >= state.savedAtElapsed)
+            if (it > now) check(it - now <= CaregiverAdmin.MAX_LOCKOUT_MS)
+            check(state.lockoutDurationMs > 0)
+        }
+    }
+
+    companion object {
+        private val FAILURES = intPreferencesKey("failures")
+        private val SAVED_AT = longPreferencesKey("saved_at_elapsed")
+        private val BOOT_COUNT = intPreferencesKey("boot_count")
+        private val LOCKED_UNTIL = longPreferencesKey("locked_until_elapsed")
+        private val LOCKOUT_DURATION = longPreferencesKey("lockout_duration_ms")
+        private val REARMED = androidx.datastore.preferences.core.booleanPreferencesKey("rearmed")
+        private const val NO_LOCK = -1L
+        private const val MAX_FAILURES = 10_000
+    }
+}
+
+private val PIN_SALT = stringPreferencesKey("pin_salt")
+private val PIN_VERIFIER = stringPreferencesKey("pin_verifier")
+
+/**
+ * HMAC verifier + random salt in DataStore; non-exportable HMAC key in Android Keystore.
+ * A Keystore alias without DataStore data, or partial data, requires recovery. It is impossible
+ * to distinguish fresh installation from simultaneous loss of both alias and data. Callers provide
+ * PIN char arrays; temporary encoded bytes are cleared best-effort, but VM/caller copies cannot
+ * be guaranteed erased.
+ */
+class KeystorePinVerifier(
+    private val dataStore: DataStore<Preferences>,
+    private val keyStore: () -> KeyStore = {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    }
+) : PinVerifier {
+    constructor(context: Context) : this(context.caregiverPinDataStore)
+
+    override suspend fun isConfigured(): Boolean {
+        val prefs = dataStore.data.first()
+        return prefs.contains(PIN_SALT) || prefs.contains(PIN_VERIFIER) || keyExists()
+    }
+
+    override suspend fun enroll(pin: CharArray) {
+        val keyWasAbsent = !keyExists()
         try {
-            val calculated = hmac(pin, salt)
-            mac = calculated
-            check(prefs.edit().putString(SALT, encode(salt)).putString(VERIFIER, encode(calculated)).commit())
-        } finally {
-            salt.fill(0)
-            mac?.fill(0)
+            dataStore.edit { prefs ->
+                if (prefs.contains(PIN_SALT) || prefs.contains(PIN_VERIFIER) || keyExists()) {
+                    throw RecoveryNeededException()
+                }
+                val salt = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
+                var digest: ByteArray? = null
+                try {
+                    digest = hmac(pin, salt, createKey = true)
+                    prefs[PIN_SALT] = encode(salt)
+                    prefs[PIN_VERIFIER] = encode(digest)
+                } finally {
+                    salt.fill(0)
+                    digest?.fill(0)
+                }
+            }
+        } catch (failure: Exception) {
+            // If DataStore proves no credential was published, remove only the key created by this
+            // attempted fresh enrollment. If reading is uncertain, keep the key and fail closed.
+            if (keyWasAbsent) {
+                val state = try { dataStore.data.first() } catch (_: Exception) { null }
+                if (state != null && !state.contains(PIN_SALT) && !state.contains(PIN_VERIFIER)) {
+                    runCatching { keyStore().deleteEntry(KEY_ALIAS) }
+                }
+            }
+            throw failure
         }
     }
 
-    override fun matches(pin: CharArray): Boolean {
-        return verify(pin) == PinVerification.Valid
+    override suspend fun replace(pin: CharArray) {
+        dataStore.edit { prefs ->
+            if (!prefs.contains(PIN_SALT) || !prefs.contains(PIN_VERIFIER) || !keyExists()) {
+                throw RecoveryNeededException()
+            }
+            val salt = ByteArray(SALT_BYTES).also(SecureRandom()::nextBytes)
+            var digest: ByteArray? = null
+            try {
+                digest = hmac(pin, salt, createKey = false)
+                prefs[PIN_SALT] = encode(salt)
+                prefs[PIN_VERIFIER] = encode(digest)
+            } finally {
+                salt.fill(0)
+                digest?.fill(0)
+            }
+        }
     }
 
-    override fun verify(pin: CharArray): PinVerification {
-        if (!isConfigured()) return PinVerification.Invalid
-        if (!prefs.contains(SALT) || !prefs.contains(VERIFIER)) {
+    override suspend fun verify(pin: CharArray): PinVerification {
+        val prefs = dataStore.data.first()
+        val hasSalt = prefs.contains(PIN_SALT)
+        val hasVerifier = prefs.contains(PIN_VERIFIER)
+        if (!hasSalt && !hasVerifier) return if (keyExists()) PinVerification.KeyUnavailable else PinVerification.NotConfigured
+        if (!hasSalt || !hasVerifier || !keyExists()) return PinVerification.KeyUnavailable
+        var decodedSalt: ByteArray? = null
+        var decodedExpected: ByteArray? = null
+        try {
+            decodedSalt = decode(prefs[PIN_SALT]!!)
+            decodedExpected = decode(prefs[PIN_VERIFIER]!!)
+        } catch (_: Exception) {
+            decodedSalt?.fill(0)
+            decodedExpected?.fill(0)
             return PinVerification.KeyUnavailable
         }
-        val salt: ByteArray
-        val expected: ByteArray
-        try {
-            salt = prefs.getString(SALT, null)?.let(::decode) ?: return PinVerification.KeyUnavailable
-            expected = prefs.getString(VERIFIER, null)?.let(::decode) ?: return PinVerification.KeyUnavailable
-        } catch (_: Exception) { return PinVerification.KeyUnavailable }
-        val actual = try { hmac(pin, salt) } catch (_: Exception) {
+        val salt = checkNotNull(decodedSalt)
+        val expected = checkNotNull(decodedExpected)
+        if (salt.size != SALT_BYTES || expected.size != DIGEST_BYTES) {
             salt.fill(0)
             expected.fill(0)
+            return PinVerification.KeyUnavailable
+        }
+        val actual = try { hmac(pin, salt, createKey = false) } catch (_: Exception) {
+            salt.fill(0); expected.fill(0)
             return PinVerification.KeyUnavailable
         }
         return try {
             if (MessageDigest.isEqual(expected, actual)) PinVerification.Valid else PinVerification.Invalid
         } finally {
-            salt.fill(0)
-            expected.fill(0)
-            actual.fill(0)
+            salt.fill(0); expected.fill(0); actual.fill(0)
         }
     }
 
-    private fun hmac(pin: CharArray, salt: ByteArray): ByteArray {
-        val key = key()
+    private fun keyExists() = keyStore().getKey(KEY_ALIAS, null) is SecretKey
+
+    private fun hmac(pin: CharArray, salt: ByteArray, createKey: Boolean): ByteArray {
+        val keyStoreNow = keyStore()
+        val key = keyStoreNow.getKey(KEY_ALIAS, null) as? SecretKey ?: if (createKey) {
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
+            generator.init(
+                KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+                ).setDigests(KeyProperties.DIGEST_SHA256).build()
+            )
+            generator.generateKey()
+        } else {
+            throw RecoveryNeededException()
+        }
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(key)
         val encoded = Charsets.UTF_8.newEncoder().encode(java.nio.CharBuffer.wrap(pin))
@@ -362,29 +503,12 @@ class KeystorePinVerifier(context: Context) : PinVerifier {
         }
     }
 
-    private fun key(): SecretKey {
-        if (isConfigured()) {
-            return (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)
-                ?: throw IllegalStateException("PIN key unavailable")
-        }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
-        generator.init(
-            KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .build()
-        )
-        return generator.generateKey()
-    }
-
     private fun encode(value: ByteArray) = android.util.Base64.encodeToString(value, android.util.Base64.NO_WRAP)
     private fun decode(value: String) = android.util.Base64.decode(value, android.util.Base64.NO_WRAP)
 
     companion object {
-        private const val PREFERENCES = "caregiver_admin"
-        private const val SALT = "pin_salt"
-        private const val VERIFIER = "pin_verifier"
         private const val KEY_ALIAS = "org.zelo.admin.pin.hmac.v1"
         private const val SALT_BYTES = 32
+        private const val DIGEST_BYTES = 32
     }
 }
