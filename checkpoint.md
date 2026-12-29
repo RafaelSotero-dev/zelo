@@ -10,8 +10,8 @@ Este retrato descreve somente o código e o plano nessa base; não é status sem
   sem prometer comportamento uniforme em aparelhos/OEM.
 - **Z001/Z015:** módulo Android Kotlin/Compose, wrapper e APK de prévia; QA conduz
   integração pelo fluxo e skill próprios.
-- **Z002:** CI de PR com gates Android e emuladores Google APIs API 31/35; usa KVM
-  quando disponível no runner.
+- **Z002:** CI de PR com gates Android e emuladores Google APIs API 31/35; exige
+  `/dev/kvm` acessível e aceleração funcional, falhando fechado se indisponíveis.
 - **Z006:** perfil validado e persistido localmente em DataStore v3, incluindo
   referências de contatos e números regionais de emergência, com migração e testes.
 - **Z003:** prova mecânica Device Owner em AVD descartável. API 31 passou; API 35
