@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -17,8 +18,15 @@ import java.io.File
 class AdminProcessRestartTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val marker get() = File(context.filesDir, "z007-process-restart-marker")
+    private fun requireDedicatedHarness() {
+        assumeTrue(
+            "requires the isolated reboot harness",
+            InstrumentationRegistry.getArguments().getString("z007_reboot_harness") == "confirmed"
+        )
+    }
 
     @Test fun stageSessionAndPersistentLockoutBeforeHarnessKillsProcess() = runBlocking {
+        requireDedicatedHarness()
         val admin = CaregiverAdmin.from(context)
         assertFalse("disposable AVD must start without a PIN", admin.hasPin())
         assertTrue(admin.enroll(charArrayOf('4', '8', '2', '6')))
@@ -35,6 +43,7 @@ class AdminProcessRestartTest {
     }
 
     @Test fun verifyProcessRestartRetainsAttemptsAndKeystoreButNotSession() = runBlocking {
+        requireDedicatedHarness()
         assertTrue("missing stage marker", marker.isFile)
         val fields = marker.readText().trim().lines()
         assertEquals(3, fields.size)

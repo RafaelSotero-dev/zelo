@@ -16,6 +16,8 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Prevent reboot E2E from ever joining the ordinary connected test suite.
+        testInstrumentationRunnerArguments["notClass"] = "org.zelo.admin.AdminProcessRestartTest"
     }
 
     buildFeatures { compose = true }
