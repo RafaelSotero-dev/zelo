@@ -10,14 +10,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.zelo.profile.ContactReference
 import org.zelo.profile.ProfileStore
 import java.io.File
 
@@ -58,7 +60,10 @@ class ProfileStoreTest {
         val file = File.createTempFile("zelo-profile", ".preferences_pb").apply { delete() }
         val firstScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         val first = ProfileStore(PreferenceDataStoreFactory.create(scope = firstScope) { file })
-        val expected = Profile(listOf("phone", "org.example.app"), 72)
+        val expected = Profile(
+            listOf("phone", "org.example.app"), 72,
+            listOf(ContactReference("lookup-token", "+5511999999999"))
+        )
         first.save(expected)
         firstScope.cancel()
         firstScope.coroutineContext[Job]!!.join()
@@ -74,14 +79,53 @@ class ProfileStoreTest {
     }
 
     @Test
+    fun migratesVersionOneProfileWithoutChangingExistingValues() = runBlocking {
+        val (file, scope, dataStore, store) = newStore()
+        try {
+            dataStore.edit {
+                it[stringPreferencesKey("destination_ids")] = "5:phone"
+                it[intPreferencesKey("icon_size_dp")] = 68
+                it[intPreferencesKey("version")] = 1
+            }
+            assertEquals(Profile(listOf("phone"), 68), store.load())
+            assertEquals(2, dataStore.data.first()[intPreferencesKey("version")])
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun rejectsDuplicatePersistedContactReferencesAndIncompleteEncoding(): Unit = runBlocking {
+        val (file, scope, dataStore, store) = newStore()
+        try {
+            dataStore.edit {
+                it[stringPreferencesKey("destination_ids")] = "5:phone"
+                it[stringPreferencesKey("emergency_contacts")] =
+                    "14:lookup-private\u000014:+5511999999999\u000014:lookup-private\u000014:+5511999999999"
+                it[intPreferencesKey("icon_size_dp")] = 64
+                it[intPreferencesKey("version")] = 2
+            }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { store.load() } }
+            dataStore.edit { it[stringPreferencesKey("emergency_contacts")] = "14:lookup-private" }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { store.load() } }
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+        Unit
+    }
+
+    @Test
     fun duplicateIdsInPersistedDataAreRejected() {
         runBlocking {
             val (file, scope, dataStore, store) = newStore()
             try {
                 dataStore.edit {
                     it[stringPreferencesKey("destination_ids")] = "5:phone\u00005:phone"
+                    it[stringPreferencesKey("emergency_contacts")] = ""
                     it[intPreferencesKey("icon_size_dp")] = 64
-                    it[intPreferencesKey("version")] = 1
+                    it[intPreferencesKey("version")] = 2
                 }
                 assertThrows(IllegalArgumentException::class.java) { runBlocking { store.load() } }
             } finally {
@@ -98,8 +142,9 @@ class ProfileStoreTest {
             try {
                 dataStore.edit {
                     it[stringPreferencesKey("destination_ids")] = "bad"
+                    it[stringPreferencesKey("emergency_contacts")] = ""
                     it[intPreferencesKey("icon_size_dp")] = 64
-                    it[intPreferencesKey("version")] = 1
+                    it[intPreferencesKey("version")] = 2
                 }
                 assertThrows(IllegalArgumentException::class.java) { runBlocking { store.load() } }
             } finally {

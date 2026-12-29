@@ -20,26 +20,46 @@ private val Context.profileDataStore by preferencesDataStore(name = "profile")
 class ProfileStore(private val dataStore: DataStore<Preferences>) {
     suspend fun save(profile: Profile) {
         // Revalidate a detached snapshot before entering the single DataStore transaction.
-        val snapshot = Profile(profile.destinationIds.toList(), profile.iconSizeDp)
+        val snapshot = Profile(
+            profile.destinationIds.toList(),
+            profile.iconSizeDp,
+            profile.emergencyContacts.toList()
+        )
         dataStore.edit { preferences ->
             preferences[DESTINATIONS] = encodeIds(snapshot.destinationIds)
+            preferences[EMERGENCY_CONTACTS] = encodeContacts(snapshot.emergencyContacts)
             preferences[ICON_SIZE] = snapshot.iconSizeDp
             preferences[VERSION] = CURRENT_VERSION
         }
     }
 
     suspend fun load(): Profile? {
-        val preferences = dataStore.data.first()
+        var preferences = dataStore.data.first()
         if (preferences.asMap().isEmpty()) return null
+        if (preferences[VERSION] == LEGACY_VERSION) {
+            dataStore.edit { current ->
+                if (current[VERSION] == LEGACY_VERSION) {
+                    // Version 1 had no contact field. Preserve all existing profile values.
+                    current[EMERGENCY_CONTACTS] = ""
+                    current[VERSION] = CURRENT_VERSION
+                }
+            }
+            preferences = dataStore.data.first()
+        }
         check(preferences[VERSION] == CURRENT_VERSION) { "Unsupported profile version" }
         val ids = decodeIds(checkNotNull(preferences[DESTINATIONS]) { "Missing destinations" })
         val size = checkNotNull(preferences[ICON_SIZE]) { "Missing icon size" }
-        return Profile(ids, size)
+        val contacts = decodeContacts(
+            checkNotNull(preferences[EMERGENCY_CONTACTS]) { "Missing emergency contacts" }
+        )
+        return Profile(ids, size, contacts)
     }
 
     companion object {
-        private const val CURRENT_VERSION = 1
+        private const val LEGACY_VERSION = 1
+        private const val CURRENT_VERSION = 2
         private val DESTINATIONS = stringPreferencesKey("destination_ids")
+        private val EMERGENCY_CONTACTS = stringPreferencesKey("emergency_contacts")
         private val ICON_SIZE = intPreferencesKey("icon_size_dp")
         private val VERSION = intPreferencesKey("version")
 
@@ -74,6 +94,17 @@ class ProfileStore(private val dataStore: DataStore<Preferences>) {
                 }
             }
             return result
+        }
+
+        internal fun encodeContacts(contacts: List<ContactReference>): String =
+            encodeIds(contacts.flatMap { listOf(it.lookupKey, it.phoneNumberKey) })
+
+        internal fun decodeContacts(encoded: String): List<ContactReference> {
+            val fields = decodeIds(encoded)
+            require(fields.size % 2 == 0) { "Incomplete contact reference" }
+            val contacts = fields.chunked(2).map { ContactReference(it[0], it[1]) }
+            require(contacts.distinct().size == contacts.size) { "Duplicate contact references" }
+            return contacts
         }
     }
 }

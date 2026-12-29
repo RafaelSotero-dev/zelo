@@ -18,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.zelo.profile.ContactReference
 import org.zelo.profile.ProfileStore
 import java.io.File
 import java.util.UUID
@@ -28,7 +29,10 @@ class ProfileStoreInstrumentedTest {
     fun realDataStoreRecoversSavedProfileAfterStoreScopeRestart() = runBlocking {
         val fixture = newStore()
         try {
-            val expected = Profile(listOf("phone", "org.example.app"), 72)
+            val expected = Profile(
+                listOf("phone", "org.example.app"), 72,
+                listOf(ContactReference("lookup-token", "+5511999999999"))
+            )
             fixture.store.save(expected)
             fixture.close()
 
@@ -51,8 +55,9 @@ class ProfileStoreInstrumentedTest {
             try {
                 fixture.dataStore.edit {
                     it[stringPreferencesKey("destination_ids")] = "5:phone\u00005:phone"
+                    it[stringPreferencesKey("emergency_contacts")] = ""
                     it[intPreferencesKey("icon_size_dp")] = 64
-                    it[intPreferencesKey("version")] = 1
+                    it[intPreferencesKey("version")] = 2
                 }
                 assertThrows(IllegalArgumentException::class.java) {
                     runBlocking { fixture.store.load() }
@@ -71,8 +76,9 @@ class ProfileStoreInstrumentedTest {
             try {
                 fixture.dataStore.edit {
                     it[stringPreferencesKey("destination_ids")] = "5:phone\u0000"
+                    it[stringPreferencesKey("emergency_contacts")] = ""
                     it[intPreferencesKey("icon_size_dp")] = 64
-                    it[intPreferencesKey("version")] = 1
+                    it[intPreferencesKey("version")] = 2
                 }
                 assertThrows(IllegalArgumentException::class.java) {
                     runBlocking { fixture.store.load() }
@@ -81,6 +87,30 @@ class ProfileStoreInstrumentedTest {
                 fixture.close()
                 fixture.file.delete()
             }
+        }
+    }
+
+    @Test
+    fun realDataStoreMigratesVersionOneProfileAndKeepsItAcrossRestart() = runBlocking {
+        val fixture = newStore()
+        try {
+            fixture.dataStore.edit {
+                it[stringPreferencesKey("destination_ids")] = "5:phone"
+                it[intPreferencesKey("icon_size_dp")] = 68
+                it[intPreferencesKey("version")] = 1
+            }
+            assertEquals(Profile(listOf("phone"), 68), fixture.store.load())
+            fixture.close()
+
+            val restarted = newStore(fixture.file)
+            try {
+                assertEquals(Profile(listOf("phone"), 68), restarted.store.load())
+            } finally {
+                restarted.close()
+            }
+        } finally {
+            fixture.close()
+            fixture.file.delete()
         }
     }
 

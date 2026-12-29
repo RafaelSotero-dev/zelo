@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.zelo.profile.ContactReference
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -50,22 +51,31 @@ interface AppDestinations {
     fun resume(destination: AppDestination)
 }
 
-class Profile(destinationIds: List<String>, val iconSizeDp: Int) {
+class Profile(
+    destinationIds: List<String>,
+    val iconSizeDp: Int,
+    emergencyContacts: List<ContactReference> = emptyList()
+) {
     val destinationIds: List<String> =
         java.util.Collections.unmodifiableList(ArrayList(destinationIds))
+    val emergencyContacts: List<ContactReference> =
+        java.util.Collections.unmodifiableList(ArrayList(emergencyContacts))
 
     init {
         require(this.destinationIds.all { it.isNotBlank() })
         require(this.destinationIds.distinct().size == this.destinationIds.size)
         require(iconSizeDp > 0)
+        require(this.emergencyContacts.distinct().size == this.emergencyContacts.size)
     }
 
     override fun equals(other: Any?): Boolean =
-        other is Profile && destinationIds == other.destinationIds && iconSizeDp == other.iconSizeDp
+        other is Profile && destinationIds == other.destinationIds && iconSizeDp == other.iconSizeDp &&
+            emergencyContacts == other.emergencyContacts
 
-    override fun hashCode(): Int = 31 * destinationIds.hashCode() + iconSizeDp
+    override fun hashCode(): Int = 31 * (31 * destinationIds.hashCode() + iconSizeDp) + emergencyContacts.hashCode()
 
-    override fun toString(): String = "Profile(destinationIds=$destinationIds, iconSizeDp=$iconSizeDp)"
+    override fun toString(): String =
+        "Profile(destinationIds=$destinationIds, iconSizeDp=$iconSizeDp, emergencyContacts=${emergencyContacts.size})"
 }
 
 data class AdminSession(val startedAtElapsedRealtime: Long, val active: Boolean = true)
