@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -26,6 +27,7 @@ class ProfileStoreTest {
         val expected = Profile(listOf("phone", "org.example.app"), 72)
         first.save(expected)
         firstScope.cancel()
+        firstScope.coroutineContext[Job]!!.join()
 
         val secondScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         try {
@@ -38,34 +40,38 @@ class ProfileStoreTest {
     }
 
     @Test
-    fun duplicateIdsInPersistedDataAreRejected() = runBlocking {
-        val (file, scope, dataStore, store) = newStore()
-        try {
-            dataStore.edit {
-                it[stringPreferencesKey("destination_ids")] = "5:phone\u00005:phone"
-                it[intPreferencesKey("icon_size_dp")] = 64
-                it[intPreferencesKey("version")] = 1
+    fun duplicateIdsInPersistedDataAreRejected() {
+        runBlocking {
+            val (file, scope, dataStore, store) = newStore()
+            try {
+                dataStore.edit {
+                    it[stringPreferencesKey("destination_ids")] = "5:phone\u00005:phone"
+                    it[intPreferencesKey("icon_size_dp")] = 64
+                    it[intPreferencesKey("version")] = 1
+                }
+                assertThrows(IllegalArgumentException::class.java) { runBlocking { store.load() } }
+            } finally {
+                scope.cancel()
+                file.delete()
             }
-            assertThrows(IllegalArgumentException::class.java) { runBlocking { store.load() } }
-        } finally {
-            scope.cancel()
-            file.delete()
         }
     }
 
     @Test
-    fun malformedPersistedDataIsRejectedRatherThanReplaced() = runBlocking {
-        val (file, scope, dataStore, store) = newStore()
-        try {
-            dataStore.edit {
-                it[stringPreferencesKey("destination_ids")] = "bad"
-                it[intPreferencesKey("icon_size_dp")] = 64
-                it[intPreferencesKey("version")] = 1
+    fun malformedPersistedDataIsRejectedRatherThanReplaced() {
+        runBlocking {
+            val (file, scope, dataStore, store) = newStore()
+            try {
+                dataStore.edit {
+                    it[stringPreferencesKey("destination_ids")] = "bad"
+                    it[intPreferencesKey("icon_size_dp")] = 64
+                    it[intPreferencesKey("version")] = 1
+                }
+                assertThrows(IllegalArgumentException::class.java) { runBlocking { store.load() } }
+            } finally {
+                scope.cancel()
+                file.delete()
             }
-            assertThrows(IllegalArgumentException::class.java) { runBlocking { store.load() } }
-        } finally {
-            scope.cancel()
-            file.delete()
         }
     }
 
