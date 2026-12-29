@@ -3,17 +3,26 @@ package org.zelo.apps
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.drawable.ColorDrawable
-import android.app.Activity
+import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AppCatalogTest {
+    private fun shell(command: String): String {
+        val descriptor = InstrumentationRegistry.getInstrumentation()
+            .uiAutomation.executeShellCommand(command)
+        return ParcelFileDescriptor.AutoCloseInputStream(descriptor)
+            .bufferedReader().use { it.readText() }
+    }
+
     private fun info(packageName: String, activityName: String): ResolveInfo =
         ResolveInfo().apply {
             activityInfo = ActivityInfo().apply {
@@ -94,6 +103,29 @@ class AppCatalogTest {
         assertTrue(apps.all { it.launchIntent.component == it.component })
     }
 
+    @Test fun realPackageManagerCanReturnNoHandler() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val apps = AppCatalog(context).resolve(
+            Intent("org.zelo.test.action.NO_INSTALLED_HANDLER")
+                .setData(android.net.Uri.parse("zelo-test://no-handler"))
+        )
+        assertTrue(apps.isEmpty())
+    }
+
+    @Test fun realMultipleHandlersRemainSelectableByComponent() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val query = Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
+        val platformMatches = context.packageManager.queryIntentActivities(
+            query,
+            PackageManager.MATCH_DEFAULT_ONLY
+        )
+        assumeTrue("BLOCKED: AVD has ${platformMatches.size} GET_CONTENT image handler(s)",
+            platformMatches.size > 1)
+        val apps = AppCatalog(context).resolve(query)
+        assertTrue(apps.size > 1)
+        assertEquals(apps.size, apps.map { it.id }.distinct().size)
+    }
+
     @Test fun realCameraHandlersDoNotRequireZeloCameraPermission() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val resolved = AppCatalog(context).resolve(Intent("android.media.action.IMAGE_CAPTURE"))
@@ -106,30 +138,33 @@ class AppCatalogTest {
     }
 
     @Test fun cameraCanBeOpenedWithoutZeloPermission() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         val camera = AppCatalog(context)
             .resolve(Intent("android.media.action.IMAGE_CAPTURE"))
             .firstOrNull()
-        org.junit.Assume.assumeTrue("BLOCKED: no camera handler", camera != null)
-        val activity = instrumentation.startActivitySync(
-            camera!!.launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        assumeTrue("BLOCKED: no camera handler", camera != null)
+        val selected = camera!!
+        val result = shell(
+            "am start -W -n ${selected.component.flattenToString()} " +
+                "-a android.media.action.IMAGE_CAPTURE"
         )
-        assertNotNull(activity)
-        activity.finish()
+        assertTrue("Camera activity failed to open: $result", result.contains("Status: ok"))
+        shell("am force-stop ${selected.component.packageName}")
     }
 
     @Test fun dialerInterfaceCanBeOpenedWithoutPlacingCall() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
-        val dialer = AppCatalog(context)
-            .resolve(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:")))
-            .firstOrNull()
-        org.junit.Assume.assumeTrue("BLOCKED: no ACTION_DIAL handler", dialer != null)
-        val activity: Activity = instrumentation.startActivitySync(
-            dialer!!.launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        assertNotNull(activity)
-        activity.finish()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        listOf(PhoneIntents.dial(), PhoneIntents.dial("caregiver-configured-value")).forEach { dialIntent ->
+            val dialer = AppCatalog(context).resolve(dialIntent).firstOrNull()
+            assumeTrue("BLOCKED: no ACTION_DIAL handler", dialer != null)
+            val selected = dialer!!
+            val data = dialIntent.dataString ?: ""
+            val result = shell(
+                "am start -W -n ${selected.component.flattenToString()} " +
+                    "-a android.intent.action.DIAL -d '$data'"
+            )
+            assertTrue("Dialer activity failed to open: $result", result.contains("Status: ok"))
+            shell("am force-stop ${selected.component.packageName}")
+        }
     }
 }
