@@ -26,6 +26,19 @@ Na primeira checkout que contém estes arquivos, rode `sh scripts/install-hooks.
 6. Após PASS final, QA executa a [skill zelo-pr](../.opencode/skills/zelo-pr/SKILL.md). Se main avançar, voltar ao passo 4; se HEAD mudar, repetir o QA e validar novamente o PR existente.
 7. QA confirma merge, encerra uso da worktree e executa a limpeza da skill pela raiz principal. Reportar ao PM qualquer pendência sem forçar remoção.
 
+### Exceção Z019 — prova destrutiva Z007 em AVD
+
+Somente para provar morte de processo/reboot em AVD descartável, QA pode aprovar
+previamente escopo e segurança localmente e então autorizar a publicação da
+branch `task/Z007` sem PR/merge/`Zelo QA=success`. A execução remota é acionada
+manualmente no workflow Z019 do default branch e só aceita SHA que seja o HEAD
+publicado de `task/Z007`, descendente do default branch. Nenhum script da task
+é executado antes dessa confirmação. QA deve verificar a prova para o SHA exato,
+revisar ausência de bypass e repetir as duas rodadas completas; qualquer commit
+invalida a prova. Isso não relaxa nenhum gate ou aceite, não permite integrar
+status pendente/failure e não expõe secrets. Sem harness compatível, runner/KVM
+ou evidência verificável, resultado é BLOCKED (nunca PASS sintético).
+
 ## Aceite pré-PR e integração
 
 Somente QA registra o resultado no commit publicado. Usar `failure` se bloqueado e `success` exclusivamente após PASS. O GitHub exige o status no SHA, mas a autoria por agente e a ordem de abertura são controladas pelo processo local.

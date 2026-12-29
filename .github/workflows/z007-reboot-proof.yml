@@ -1,0 +1,131 @@
+name: Z007 reboot proof (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Authorized task branch
+        required: true
+        type: string
+      sha:
+        description: Full commit SHA at the branch HEAD
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: z007-reboot-proof-${{ inputs.sha }}
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.validate.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate authorization and exact remote HEAD
+        id: validate
+        shell: bash
+        env:
+          REQUEST_BRANCH: ${{ inputs.branch }}
+          REQUEST_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_BRANCH" == task/Z007 ]] || { echo "::error::only task/Z007 is authorized"; exit 1; }
+          [[ "$REQUEST_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::SHA must be 40 lowercase hex characters"; exit 1; }
+          git fetch --no-tags origin "refs/heads/task/Z007:refs/remotes/origin/task/Z007"
+          actual="$(git rev-parse refs/remotes/origin/task/Z007)"
+          [[ "$REQUEST_SHA" == "$actual" ]] || { echo "::error::requested SHA is not remote branch HEAD"; exit 1; }
+          git merge-base --is-ancestor "$REQUEST_SHA" "$GITHUB_SHA" || {
+            echo "::error::task SHA is not descended from workflow default-branch commit"; exit 1;
+          }
+          echo "sha=$REQUEST_SHA" >> "$GITHUB_OUTPUT"
+
+  reboot:
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        api: [31, 35]
+    steps:
+      - name: Checkout exact authorized commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm checkout identity
+        env:
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" "$EXPECTED_SHA"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17.0.13+11'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          cmdline-tools-version: '12266719'
+          packages: platform-tools
+      - name: Install pinned SDK packages
+        env:
+          API: ${{ matrix.api }}
+        run: |
+          set -euo pipefail
+          sdkmanager --channel=0 --install "platforms;android-31" "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-${API};google_apis;x86_64"
+          installed="$(sdkmanager --list_installed)"
+          require_revision() {
+            local package="$1" expected="$2" actual
+            actual="$(printf '%s\n' "$installed" | awk -F '|' -v package="$package" '
+              { name=$1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
+                if (name == package) { revision=$2; gsub(/^[[:space:]]+|[[:space:]]+$/, "", revision); print revision; exit } }')"
+            [[ "$actual" == "$expected" ]] || { echo "::error::SDK $package revision $actual; expected $expected"; exit 1; }
+          }
+          require_revision "platforms;android-31" "1"
+          require_revision "platforms;android-35" "2"
+          require_revision "build-tools;35.0.0" "35.0.0"
+          require_revision "platform-tools" "37.0.3"
+          require_revision "emulator" "37.3.10"
+          if [[ "$API" == 31 ]]; then
+            require_revision "system-images;android-31;google_apis;x86_64" "14"
+          else
+            require_revision "system-images;android-35;google_apis;x86_64" "9"
+          fi
+          [[ -e /dev/kvm ]] || { echo "::error::KVM unavailable; refusing non-isolated proof"; exit 1; }
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
+      - name: Run destructive process/reboot harness
+        env:
+          API: ${{ matrix.api }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+          ANDROID_CMDLINE_TOOLS: latest
+          ZELO_ADMIN_TEST_ROOT: ${{ runner.temp }}/z007-reboot-${{ matrix.api }}-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
+          scripts/run-admin-process-restart-test.sh "$API"
+      - name: Publish sanitized proof evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: z007-reboot-api-${{ matrix.api }}-${{ github.run_id }}
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/z007-reboot-${{ matrix.api }}-${{ github.run_id }}/
+          retention-days: 14

@@ -49,6 +49,28 @@ deixar a task em estado vermelho ou com QA desatualizado.
 Os relatórios de lint, testes unitários e instrumentados são publicados como
 artefatos separados por API, inclusive quando algum gate falha.
 
+## Prova Z007 de morte de processo/reboot (exceção Z019)
+
+`.github/workflows/z007-reboot-proof.yml` é exclusivamente `workflow_dispatch`,
+no default branch, não é check de PR e não altera os quatro contextos acima.
+O operador fornece `task/Z007` e SHA completo; o job de autorização aceita
+somente esse nome, valida lowercase hex de 40 caracteres, exige que o SHA seja
+exatamente o HEAD remoto publicado da branch e descendente do commit do
+default branch que iniciou o workflow. Só então o segundo job faz checkout
+desse SHA exato, confirma identidade e executa o harness destructivo em runner
+GitHub-hosted efêmero, sequencialmente em API 31/35, com KVM obrigatório.
+Actions são pinadas por SHA, permissões são apenas contents:read,
+checkout não persiste credenciais, sem secrets ou runner self-hosted.
+
+O harness de Z007 precisa existir nesse SHA. No momento de criação de Z019,
+ele ainda não existe na branch Z019; portanto não se afirma execução nem PASS.
+QA deve primeiro revisar escopo/segurança e autorizar o push de diagnóstico de
+Z007; depois dispara o workflow no default e confere SHA, dois resultados,
+logs/artifacts, ausência de skips, timeout ou falha de limpeza. Sem os dois
+resultados observáveis a prova fica BLOCKED. Qualquer commit invalida a prova.
+O workflow não executa código da task até validar a referência exata e não
+publica status QA.
+
 ## Emulador temporário e limpeza
 
 `scripts/run-android-tests.sh 31|35` é o executor local e do job Android. O
