@@ -18,7 +18,7 @@ Objetivo: tornar um Android simples de usar para idosos e pessoas que precisam d
 - F2: selecionar apps instalados. Perfil inicial sugerido: Telefone, SMS, WhatsApp, YouTube, Câmera e Galeria. Usar apps originais, sem limitar tempo ou conteúdo. Preservar volume, chamadas, notificações e compartilhamento entre autorizados.
 - F3: Device Owner e Lock Task multiapp. Impedir acesso casual a apps não autorizados, recentes, ajustes e instalação/remoção fora da administração.
 - F4: PIN do cuidador para editar perfil, acessar ajustes temporariamente, trocar PIN, suspender e reativar. Encerrar sessão ao bloquear ou após 2 min de inatividade; persistir perfil localmente.
-- F5: emergência sempre acessível sem PIN do cuidador, inclusive via sistema na tela bloqueada. Permitir atalhos para contatos escolhidos com confirmação.
+- F5: oferecer uma tela própria de emergência acessível ao usuário sem PIN do cuidador, com categorias polícia, bombeiros, ambulância e defesa civil. O cuidador pode configurar para cada categoria o número adequado ao país/região, sem números universais nem hardcode. Uma categoria configurada abre o discador nativo com o número preenchido, sem iniciar a chamada; categoria sem número abre o discador sem pré-preenchimento para digitação manual. Manter também o acesso à emergência do sistema na tela bloqueada: isso não implica que a tela própria esteja disponível no lockscreen nem bypass do keyguard. Atalhos para contatos escolhidos continuam exigindo confirmação antes de abrir.
 - F6: diagnóstico de provisionamento, recuperação e retirada controlada da gestão com explicação dos efeitos.
 
 ## Requisitos não funcionais
