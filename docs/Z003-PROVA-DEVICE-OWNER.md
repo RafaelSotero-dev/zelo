@@ -46,7 +46,8 @@ substitui o resultado por uma alegação de remoção.
 
 Antes de rodar nos AVDs reais, `scripts/test-z003-device-owner-proof.sh`
 substitui ferramentas por mocks e comprova que identidade QEMU incorreta impede
-qualquer `dpm`, além de limpar somente o AVD mock próprio.
+qualquer `dpm`. Também injeta TERM e INT durante a espera de boot, verifica
+exit codes 143/130, limpeza somente do AVD mock próprio e preservação de logs.
 
 ## Limitações e coordenação
 
