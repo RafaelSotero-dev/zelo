@@ -301,7 +301,8 @@ class DataStoreFailureStateStore(
             val current = transitionBootAndExpire(stored, nowElapsed, boot)
             val next = update(current).copy(bootCount = boot)
             validate(next, nowElapsed)
-            preferences.clear()
+            // This DataStore also owns PIN verifier keys and may host future admin keys.
+            // Mutate only this store's failure-state keys; never clear the shared Preferences.
             preferences[FAILURES] = next.failures
             preferences[SAVED_AT] = next.savedAtElapsed
             preferences[BOOT_COUNT] = next.bootCount

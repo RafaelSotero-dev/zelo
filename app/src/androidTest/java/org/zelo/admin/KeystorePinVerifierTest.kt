@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +52,46 @@ class KeystorePinVerifierTest {
                 assertEquals(AuthResult.Authenticated, restartedAdmin.authenticate("7391".toCharArray()))
                 assertEquals(AuthResult.Invalid, restartedAdmin.authenticate("4826".toCharArray()))
             } finally { restarted.close() }
+        } finally {
+            fixture.close()
+            fixture.deleteFiles()
+            deleteKey()
+        }
+    }
+
+    @Test fun sharedDataStoreMutationsPreserveRealKeystoreVerifierPair() = runBlocking {
+        deleteKey()
+        val fixture = newFixture()
+        val clock = MutableClock(100)
+        try {
+            val verifier = KeystorePinVerifier(fixture.dataStore)
+            val attempts = DataStoreFailureStateStore(fixture.dataStore) { 41 }
+            val admin = CaregiverAdmin(clock, verifier, attempts, maxFailures = 3, lockoutMs = { 1_000 })
+            assertTrue(admin.enroll("4826".toCharArray()))
+            val pinPair = verifierPair(fixture.dataStore)
+            assertTrue(pinPair.first != null && pinPair.second != null)
+            assertEquals(AuthResult.Authenticated, admin.authenticate("4826".toCharArray()))
+            assertEquals(pinPair, verifierPair(fixture.dataStore))
+
+            assertEquals(AuthResult.Invalid, admin.authenticate("0000".toCharArray()))
+            assertEquals(pinPair, verifierPair(fixture.dataStore))
+            assertEquals(AuthResult.Invalid, admin.authenticate("0000".toCharArray()))
+            assertEquals(pinPair, verifierPair(fixture.dataStore))
+            assertEquals(AuthResult.Locked(1_000), admin.authenticate("0000".toCharArray()))
+            assertEquals(pinPair, verifierPair(fixture.dataStore))
+
+            val lockedSnapshot = fixture.dataStore.data.first()
+            assertFalse(admin.enroll("1357".toCharArray()))
+            assertEquals(lockedSnapshot, fixture.dataStore.data.first())
+            assertEquals(pinPair, verifierPair(fixture.dataStore))
+
+            clock.value += 1_000
+            val secondInstance = CaregiverAdmin(clock, verifier, attempts, maxFailures = 3, lockoutMs = { 1_000 })
+            assertEquals(AuthResult.Authenticated, secondInstance.authenticate("4826".toCharArray()))
+            assertEquals(pinPair, verifierPair(fixture.dataStore))
+            assertEquals(AuthResult.Invalid, secondInstance.authenticate("0000".toCharArray()))
+            assertEquals(pinPair, verifierPair(fixture.dataStore))
+            secondInstance.endSession()
         } finally {
             fixture.close()
             fixture.deleteFiles()
@@ -246,6 +287,12 @@ class KeystorePinVerifierTest {
             .deleteEntry("org.zelo.admin.pin.hmac.v1")
     }
 
+    private suspend fun verifierPair(store: DataStore<Preferences>): Pair<String?, String?> {
+        val preferences = store.data.first()
+        return preferences[stringPreferencesKey("pin_salt")] to
+            preferences[stringPreferencesKey("pin_verifier")]
+    }
+
     private fun newFixture(file: File? = null): Fixture {
         val directory = File(context.cacheDir, "admin-datastore-tests").apply { mkdirs() }
         val dataFile = file ?: File(directory, "${UUID.randomUUID()}-admin.preferences_pb")
@@ -267,4 +314,5 @@ class KeystorePinVerifierTest {
     }
 
     private class FixedClock(private val value: Long) : MonotonicClock { override fun now() = value }
+    private class MutableClock(var value: Long) : MonotonicClock { override fun now() = value }
 }
