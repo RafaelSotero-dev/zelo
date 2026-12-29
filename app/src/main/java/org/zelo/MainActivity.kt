@@ -224,6 +224,9 @@ private fun TextButtonAdminPlaceholder() {
     TextButton(
         onClick = {},
         enabled = false,
+        colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+            disabledContentColor = Color(0xFF595959)
+        ),
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics {
             contentDescription = unavailableAccessibility
         }

@@ -9,6 +9,7 @@ class PreviewContrastTest {
         assertTrue(contrast(0x171717, 0xE0E0E0) >= 4.5)
         assertTrue(contrast(0xFFFFFF, 0x971B1B) >= 4.5)
         assertTrue(contrast(0x171717, 0xFAFAFA) >= 4.5)
+        assertTrue(contrast(0x595959, 0xFAFAFA) >= 4.5)
     }
 
     private fun contrast(foreground: Int, background: Int): Double {

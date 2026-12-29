@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Manual TalkBack inspection on an owned, throwaway AVD. Never used by CI.
+# PID, start-time, group, and socket checks reduce races but cannot eliminate OS-level TOCTOU.
 set -uo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -41,6 +42,7 @@ export ANDROID_AVD_HOME="$avd_home" Z004_TALKBACK_ROOT="$root" Z004_AVD_NAME="$a
 
 adb_pid="" adb_start="" emulator_pid="" emulator_start=""
 adb_port="" console_port="" serial="" avd_created=0 cleanup_failed=0
+declare -A seen_process_starts=()
 
 proc_start() {
   python3 - "$1" <<'PY'
@@ -57,6 +59,36 @@ same_process() {
   local pid=$1 expected=$2
   [[ -n "$pid" && -n "$expected" && -r "/proc/$pid/stat" ]] || return 1
   [[ "$(proc_start "$pid" 2>/dev/null)" == "$expected" ]]
+}
+proc_ppid() {
+  python3 - "$1" <<'PY'
+import pathlib, sys
+try:
+    rest = pathlib.Path(f"/proc/{sys.argv[1]}/stat").read_text()
+    fields = rest[rest.rfind(")") + 2:].split()
+    print(fields[1])
+except (OSError, IndexError):
+    raise SystemExit(1)
+PY
+}
+remember_process() {
+  local pid=$1 start
+  start="$(proc_start "$pid")" || return 1
+  if [[ -n "${seen_process_starts[$pid]:-}" ]]; then
+    [[ "${seen_process_starts[$pid]}" == "$start" ]]
+  else
+    seen_process_starts[$pid]="$start"
+  fi
+}
+descendant_of() {
+  local pid=$1 ancestor=$2 cursor=$1 parent depth
+  for ((depth = 0; depth < 64; depth++)); do
+    [[ "$cursor" == "$ancestor" ]] && return 0
+    parent="$(proc_ppid "$cursor" 2>/dev/null)" || return 1
+    [[ "$parent" =~ ^[0-9]+$ && "$parent" -gt 1 && "$parent" != "$cursor" ]] || return 1
+    cursor="$parent"
+  done
+  return 1
 }
 group_is_owned_leader() {
   local pid=$1 start=$2 pgid
@@ -77,14 +109,24 @@ port_only_owned_by() {
   pids="$(listener_pids "$port")" || return 1
   [[ -n "$pids" && "$pids" == "$owner_pid" ]]
 }
-port_only_owned_by_group() {
-  local port=$1 owner_pid=$2 pids pid pgid
+process_in_owned_emulator_tree() {
+  local pid=$1 owner_pid=$2 pgid exe emulator_root
+  group_is_owned_leader "$owner_pid" "$emulator_start" || return 1
+  descendant_of "$pid" "$owner_pid" || return 1
+  pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')" || return 1
+  [[ "$pgid" == "$owner_pid" ]] || return 1
+  exe="$(realpath "/proc/$pid/exe" 2>/dev/null)" || return 1
+  emulator_root="$(realpath "$sdk/emulator" 2>/dev/null)" || return 1
+  [[ "$exe" == "$emulator_root"/* ]] || return 1
+  remember_process "$pid"
+}
+port_only_owned_by_emulator_tree() {
+  local port=$1 owner_pid=$2 pids pid
   pids="$(listener_pids "$port")" || return 1
   [[ -n "$pids" ]] || return 1
   while IFS= read -r pid; do
     [[ -n "$pid" ]] || continue
-    pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')" || return 1
-    [[ "$pgid" == "$owner_pid" ]] || return 1
+    process_in_owned_emulator_tree "$pid" "$owner_pid" || return 1
   done <<<"$pids"
 }
 owner_valid() {
@@ -98,15 +140,29 @@ adb_identity_valid() {
 }
 emulator_identity_valid() {
   owner_valid && group_is_owned_leader "$emulator_pid" "$emulator_start" &&
-    [[ "$(realpath "/proc/$emulator_pid/exe" 2>/dev/null)" == "$(realpath "$emulator")" ]] &&
     has_arg "$emulator_pid" "-avd" && has_arg "$emulator_pid" "$avd" &&
     has_arg "$emulator_pid" "-port" && has_arg "$emulator_pid" "$console_port" &&
-    port_only_owned_by_group "$console_port" "$emulator_pid"
+    port_only_owned_by_emulator_tree "$console_port" "$emulator_pid" &&
+    port_only_owned_by_emulator_tree "$((console_port + 1))" "$emulator_pid"
+}
+adb_transport_connected() {
+  local line recv send local_addr peer_addr details peer_port found=0
+  adb_identity_valid && emulator_identity_valid || return 1
+  while IFS= read -r line; do
+    read -r recv send local_addr peer_addr details <<<"$line"
+    [[ "$details" == *"pid=$adb_pid,"* ]] || continue
+    peer_port="${peer_addr##*:}"
+    [[ "$peer_port" == "$((console_port + 1))" ]] || continue
+    case "$local_addr" in 127.0.0.1:*|\[::1\]:*) ;; *) continue ;; esac
+    case "$peer_addr" in 127.0.0.1:*|\[::1\]:*) found=1 ;; esac
+  done < <(ss -H -tnp state established 2>/dev/null)
+  (( found == 1 ))
 }
 device_identity_valid() {
   adb_identity_valid && emulator_identity_valid && [[ "$serial" == "emulator-$console_port" ]] &&
     timeout --signal=TERM --kill-after=2s 15s "$adb" -P "$adb_port" -s "$serial" emu avd name 2>/dev/null |
-      grep -Fxq "AVD name: $avd"
+      grep -Fxq "AVD name: $avd" &&
+    adb_transport_connected
 }
 private_adb() {
   device_identity_valid || { echo "identity proof failed; refusing guest command" >&2; return 97; }
@@ -121,6 +177,11 @@ stop_owned_group() {
   local pid=$1 start=$2 label=$3
   [[ -n "$pid" && -n "$start" ]] || return 0
   if group_is_owned_leader "$pid" "$start"; then
+    if [[ "$label" == emulator ]]; then
+      emulator_identity_valid || { echo "cleanup: emulator ownership revalidation failed; preserving group" >&2; return 1; }
+    else
+      adb_identity_valid || { echo "cleanup: ADB ownership revalidation failed; preserving group" >&2; return 1; }
+    fi
     kill -TERM -- "-$pid" 2>/dev/null || return 1
     for _ in {1..40}; do
       kill -0 -- "-$pid" 2>/dev/null || break
@@ -131,6 +192,11 @@ stop_owned_group() {
         echo "cleanup: identity changed; preserving uncertain $label group=$pid" >&2
         return 1
       }
+      if [[ "$label" == emulator ]]; then
+        emulator_identity_valid || { echo "cleanup: emulator ownership changed before KILL; preserving group" >&2; return 1; }
+      else
+        adb_identity_valid || { echo "cleanup: ADB ownership changed before KILL; preserving group" >&2; return 1; }
+      fi
       kill -KILL -- "-$pid" 2>/dev/null || return 1
     fi
     return 0
@@ -168,14 +234,15 @@ cleanup() {
   set +e
   stop_owned_group "$emulator_pid" "$emulator_start" emulator || cleanup_rc=1
   stop_owned_group "$adb_pid" "$adb_start" private-adb || cleanup_rc=1
-  if owner_valid && (( cleanup_rc == 0 )) &&
+  if owner_valid && [[ "$(realpath "$avd_home" 2>/dev/null)" == "$root/avd" ]] &&
+     [[ -d "$avd_home" && ! -L "$avd_home" ]] && (( cleanup_rc == 0 )) &&
      group_absent "$emulator_pid" && group_absent "$adb_pid"; then
     rm -rf -- "$avd_home" || cleanup_rc=1
   else
     echo "cleanup: preserving run artifacts/AVD because ownership or process teardown was not proven: $root" >&2
     cleanup_rc=1
   fi
-  echo "run=$run_id artifacts=$root"
+  echo "private run directory retained only when cleanup ownership was uncertain"
   if (( original != 0 )); then exit "$original"; fi
   exit "$cleanup_rc"
 }
@@ -198,8 +265,8 @@ export ANDROID_ADB_SERVER_PORT="$adb_port" Z004_CONSOLE_PORT="$console_port"
 
 image="system-images;android-${api};google_apis;x86_64"
 avd_created=1
-printf 'no\n' | timeout --signal=TERM --kill-after=3s 60s "$avdmanager" create avd -n "$avd" -k "$image" --force >"$root/avdmanager.log" 2>&1 || {
-  cat "$root/avdmanager.log" >&2; exit 1;
+printf 'no\n' | timeout --signal=TERM --kill-after=3s 60s "$avdmanager" create avd -n "$avd" -k "$image" --force >/dev/null 2>&1 || {
+  echo "AVD creation failed; details intentionally not retained" >&2; exit 1;
 }
 config="$avd_home/$avd.avd/config.ini"
 [[ -f "$config" && ! -L "$config" ]] &&
@@ -207,7 +274,7 @@ config="$avd_home/$avd.avd/config.ini"
     echo "AVD config identity mismatch; refusing start" >&2; exit 1;
   }
 
-setsid "$adb" -P "$adb_port" nodaemon server >"$root/adb.log" 2>&1 &
+setsid "$adb" -P "$adb_port" nodaemon server >/dev/null 2>&1 &
 adb_pid=$!
 adb_start="$(proc_start "$adb_pid")" || { echo "cannot identify private ADB process" >&2; exit 1; }
 group_is_owned_leader "$adb_pid" "$adb_start" &&
@@ -221,12 +288,29 @@ for _ in {1..80}; do
 done
 port_only_owned_by "$adb_port" "$adb_pid" || { echo "private ADB port ownership mismatch" >&2; exit 1; }
 
-setsid "$emulator" -avd "$avd" -port "$console_port" -no-snapshot-load -no-snapshot-save -no-boot-anim -gpu swiftshader_indirect >"$root/emulator.log" 2>&1 &
+setsid "$emulator" -avd "$avd" -port "$console_port" -no-snapshot-load -no-snapshot-save -no-boot-anim -gpu swiftshader_indirect >/dev/null 2>&1 &
 emulator_pid=$!
 emulator_start="$(proc_start "$emulator_pid")" || { echo "cannot identify owned emulator process" >&2; exit 1; }
-emulator_identity_valid || { echo "emulator PID/AVD/port identity mismatch" >&2; exit 1; }
+listener_deadline=$((SECONDS + 30))
+until emulator_identity_valid; do
+  group_is_owned_leader "$emulator_pid" "$emulator_start" &&
+    has_arg "$emulator_pid" "-avd" && has_arg "$emulator_pid" "$avd" &&
+    has_arg "$emulator_pid" "-port" && has_arg "$emulator_pid" "$console_port" || {
+      echo "emulator launcher PID/AVD identity mismatch" >&2; exit 1;
+    }
+  for port in "$console_port" "$((console_port + 1))"; do
+    if [[ -n "$(listener_pids "$port")" ]] &&
+       ! port_only_owned_by_emulator_tree "$port" "$emulator_pid"; then
+      echo "late console/transport port collision; refusing guest commands" >&2
+      exit 1
+    fi
+  done
+  (( SECONDS < listener_deadline )) || { echo "owned emulator listeners did not appear in time" >&2; exit 1; }
+  sleep .1
+done
 booted=0
 boot_deadline=$((SECONDS + 180))
+transport_deadline=0
 while (( SECONDS < boot_deadline )); do
   adb_identity_valid && emulator_identity_valid || {
     echo "ADB/emulator identity changed during boot" >&2; exit 1;
@@ -236,15 +320,25 @@ while (( SECONDS < boot_deadline )); do
     adb_identity_valid && emulator_identity_valid || {
       echo "ADB/emulator identity changed before boot probe" >&2; exit 1;
     }
-    if private_adb_readonly -s "$serial" emu avd name 2>/dev/null | grep -Fxq "AVD name: $avd" &&
-       adb_identity_valid && emulator_identity_valid &&
-       private_adb_readonly -s "$serial" shell getprop sys.boot_completed 2>/dev/null | grep -Fxq 1; then
-      booted=1; break
+    if private_adb_readonly -s "$serial" emu avd name 2>/dev/null | grep -Fxq "AVD name: $avd"; then
+      if adb_transport_connected; then
+        adb_identity_valid && emulator_identity_valid && adb_transport_connected || {
+          echo "ADB transport ownership changed before guest boot probe" >&2; exit 1;
+        }
+        if private_adb_readonly -s "$serial" shell getprop sys.boot_completed 2>/dev/null | grep -Fxq 1; then
+          booted=1; break
+        fi
+      else
+        (( transport_deadline != 0 )) || transport_deadline=$((SECONDS + 15))
+        (( SECONDS < transport_deadline )) || {
+          echo "ADB private transport did not bind to the owned console+1 port" >&2; exit 1;
+        }
+      fi
     fi
   fi
   sleep 2
 done
-(( booted )) || { echo "owned AVD boot timed out; see $root/emulator.log" >&2; exit 1; }
+(( booted )) || { echo "owned AVD boot timed out; diagnostics were not retained" >&2; exit 1; }
 device_identity_valid || { echo "guest identity proof failed" >&2; exit 1; }
 
 # Only an already-present guest TalkBack service is acceptable; no package install/download.
@@ -257,30 +351,27 @@ service_list="$(private_adb shell cmd package query-services --brief -a android.
 service_component="$(printf '%s\n' "$service_list" | grep -F "$talkback_package/" | head -n1 | tr -d '\r')"
 [[ -n "$service_component" ]] || { echo "BLOCKED: installed TalkBack service component unresolved" >&2; exit 1; }
 [[ -s app/build/outputs/apk/debug/app-debug.apk ]] || { echo "build debug APK first" >&2; exit 1; }
-private_adb install -r app/build/outputs/apk/debug/app-debug.apk >"$root/install.log" 2>&1 || {
-  cat "$root/install.log" >&2; exit 1;
+private_adb install -r app/build/outputs/apk/debug/app-debug.apk >/dev/null 2>&1 || {
+  echo "Zelo APK install failed; command output intentionally not retained" >&2; exit 1;
 }
-private_adb shell am start -a android.settings.ACCESSIBILITY_SETTINGS >"$root/settings-launch.log" 2>&1 || exit 1
+private_adb shell am start -a android.settings.ACCESSIBILITY_SETTINGS >/dev/null 2>&1 || exit 1
 echo "Guest-owned AVD is visible. Enable only the existing service $service_component in Android Accessibility settings."
+echo "This harness installs the built Zelo APK only; it does not install TalkBack or any other guest package."
 echo "Then return to the Zelo app and manually check focus/scroll/disabled Emergency. Do not place calls."
-echo "After listening, type heard, not-heard, or unable. Timeout: ${inspection_timeout} seconds."
+echo "After listening, choose heard, not-heard, or unable. Timeout: ${inspection_timeout} seconds."
 answer=""
-IFS= read -r -t "$inspection_timeout" -p "TalkBack audio observation: " answer || true
-printf '%s\n' "$answer" >"$root/operator-audio-note.txt"
+IFS= read -r -t "$inspection_timeout" -p "Audio [heard/not-heard/unable]: " answer || true
+case "$answer" in heard|not-heard|unable) ;; *) answer=unable ;; esac
 device_identity_valid || { echo "guest identity proof failed before evidence capture" >&2; exit 1; }
-private_adb shell dumpsys accessibility >"$root/accessibility-dumpsys.txt" 2>&1 || exit 1
-grep -Fq "$talkback_package" "$root/accessibility-dumpsys.txt" || {
-  echo "BLOCKED: TalkBack not shown bound in accessibility service dump" >&2; exit 1;
+accessibility_summary="$(private_adb shell dumpsys accessibility 2>/dev/null |
+  grep -E 'Bound services|mBoundServices' |
+  grep -Fq "$talkback_package" && printf 'bound\n' || true)"
+[[ "$accessibility_summary" == bound ]] || {
+  echo "BLOCKED: TalkBack not confirmed bound; no guest dump retained" >&2; exit 1;
 }
-grep -E 'Bound services|mBoundServices' "$root/accessibility-dumpsys.txt" |
-  grep -Fq "$talkback_package" || {
-    echo "BLOCKED: dump does not confirm TalkBack in the bound-services list" >&2; exit 1;
-  }
-private_adb exec-out screencap -p >"$root/screen.png" || exit 1
-private_adb shell uiautomator dump /sdcard/z004-window.xml >"$root/uiautomator.log" 2>&1 || exit 1
-private_adb pull /sdcard/z004-window.xml "$root/window.xml" >>"$root/uiautomator.log" 2>&1 || exit 1
 [[ "$answer" == heard ]] || {
-  echo "BLOCKED: service bound, but operator did not confirm audible feedback ($answer); artifacts=$root" >&2
+  echo "BLOCKED: service bound, but audible feedback was not confirmed; no operator response retained" >&2
   exit 1
 }
-echo "Captured guest service dump, screenshot, and UI hierarchy. Operator reports audio was heard; this is manual evidence, not automated speech proof."
+printf 'TalkBack bound and operator audio confirmation received; no guest content or operator text retained.\n' >"$root/result.txt"
+echo "TalkBack binding and operator audio confirmation recorded without guest content or free-form response; this is not automated speech proof."
