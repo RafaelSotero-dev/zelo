@@ -37,8 +37,13 @@ class ProfileStore(private val dataStore: DataStore<Preferences>) {
         var preferences = dataStore.data.first()
         if (preferences.asMap().isEmpty()) return null
         if (preferences[VERSION] == LEGACY_VERSION) {
+            // Reject corrupt v1 snapshots before entering a transaction that could migrate them.
+            validateLegacy(preferences)
             dataStore.edit { current ->
                 if (current[VERSION] == LEGACY_VERSION) {
+                    // Revalidate the transaction's current snapshot, so a concurrent change cannot
+                    // cause corrupted v1 values to be stamped as v2.
+                    validateLegacy(current)
                     // Version 1 had no contact field. Preserve all existing profile values.
                     current[EMERGENCY_CONTACTS] = ""
                     current[VERSION] = CURRENT_VERSION
@@ -64,6 +69,12 @@ class ProfileStore(private val dataStore: DataStore<Preferences>) {
         private val VERSION = intPreferencesKey("version")
 
         fun from(context: Context) = ProfileStore(context.profileDataStore)
+
+        private fun validateLegacy(preferences: Preferences) {
+            val ids = decodeIds(checkNotNull(preferences[DESTINATIONS]) { "Missing destinations" })
+            val size = checkNotNull(preferences[ICON_SIZE]) { "Missing icon size" }
+            Profile(ids, size)
+        }
 
         internal fun encodeIds(ids: List<String>): String =
             ids.joinToString(separator = "\u0000") { it.length.toString() + ":" + it }

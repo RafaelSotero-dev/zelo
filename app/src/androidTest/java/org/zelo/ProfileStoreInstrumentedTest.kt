@@ -1,5 +1,6 @@
 package org.zelo
 
+import android.content.pm.ApplicationInfo
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -13,8 +14,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -112,6 +115,32 @@ class ProfileStoreInstrumentedTest {
             fixture.close()
             fixture.file.delete()
         }
+    }
+
+    @Test
+    fun realDataStoreDoesNotMutateCorruptVersionOnePreferences() = runBlocking {
+        val fixture = newStore()
+        try {
+            fixture.dataStore.edit {
+                it[stringPreferencesKey("destination_ids")] = "5:phone\u0000"
+                it[intPreferencesKey("icon_size_dp")] = 68
+                it[intPreferencesKey("version")] = 1
+            }
+            val before = fixture.dataStore.data.first().asMap().toMap()
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { fixture.store.load() }
+            }
+            assertEquals(before, fixture.dataStore.data.first().asMap().toMap())
+        } finally {
+            fixture.close()
+            fixture.file.delete()
+        }
+    }
+
+    @Test
+    fun applicationProfileBackupIsDisabled() {
+        val appInfo = InstrumentationRegistry.getInstrumentation().targetContext.applicationInfo
+        assertFalse(appInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP != 0)
     }
 
     private fun newStore(file: File = newTestFile()): StoreFixture {

@@ -1,6 +1,7 @@
 package org.zelo
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.zelo.profile.ContactReference
@@ -50,13 +51,28 @@ class ProfileTest {
 
     @Test
     fun contactReferenceValidationAndStringRepresentationProtectPersonalData() {
-        val reference = ContactReference("lookup-private", "+5511999999999")
+        val reference = ContactReference("lookup-private", "+55 (11) 99999-9999 ext. 7")
         assertEquals("ContactReference([redacted])", reference.toString())
         assertThrows(IllegalArgumentException::class.java) {
-            ContactReference("lookup-private", "+55+11999999999")
+            ContactReference("lookup-private", "+")
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            ContactReference("lookup-private", "11 (99999) 9999")
+        assertThrows(IllegalArgumentException::class.java) { ContactReference("lookup-private", "ext.") }
+        assertFalse(reference.toString().contains("lookup-private"))
+        assertFalse(reference.toString().contains("99999"))
+    }
+
+    @Test
+    fun profileDefensivelyCopiesEmergencyContactListAndRedactsItsString() {
+        val source = mutableListOf(ContactReference("private-lookup", "+44 20 1234 5678"))
+        val profile = Profile(emptyList(), 64, source)
+        source.clear()
+
+        assertEquals(1, profile.emergencyContacts.size)
+        assertFalse(profile.toString().contains("private-lookup"))
+        assertFalse(profile.toString().contains("1234"))
+        assertThrows(UnsupportedOperationException::class.java) {
+            @Suppress("UNCHECKED_CAST")
+            (profile.emergencyContacts as MutableList<ContactReference>).clear()
         }
     }
 }

@@ -43,12 +43,38 @@ class ProfileStoreTest {
         val (file, scope, _, store) = newStore()
         try {
             val profiles = (0 until 24).map {
-                Profile(listOf("app-$it", "phone"), 56 + it)
+                Profile(
+                    listOf("app-$it", "phone"), 56 + it,
+                    listOf(ContactReference("lookup-$it", listOf("+1 202-555-0101", "+44 20 1234 5678 ext 9", "123")[it % 3]))
+                )
             }
             profiles.map { profile ->
                 async(Dispatchers.IO) { store.save(profile) }
             }.awaitAll()
             assertTrue(profiles.contains(store.load()))
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun exactProviderPhoneStringsRoundTripWithoutSeparatorCollisions() = runBlocking {
+        val variants = listOf(
+            "+1 (202) 555-0101",
+            "+44 20 1234 5678",
+            "123",
+            "+55 (11) 99999-9999 ext. 7",
+            "tel:1\u0000private:extension"
+        )
+        val contacts = variants.mapIndexed { index, number ->
+            ContactReference("lookup:$index\u0000key", number)
+        }
+        val (file, scope, _, store) = newStore()
+        try {
+            val expected = Profile(emptyList(), 64, contacts)
+            store.save(expected)
+            assertEquals(expected, store.load())
         } finally {
             scope.cancel()
             file.delete()
@@ -89,6 +115,52 @@ class ProfileStoreTest {
             }
             assertEquals(Profile(listOf("phone"), 68), store.load())
             assertEquals(2, dataStore.data.first()[intPreferencesKey("version")])
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun corruptVersionOneMigrationLeavesPreferencesByteEquivalent() = runBlocking {
+        val (file, scope, dataStore, store) = newStore()
+        try {
+            dataStore.edit {
+                it[stringPreferencesKey("destination_ids")] = "5:phone\u0000"
+                it[intPreferencesKey("icon_size_dp")] = 68
+                it[intPreferencesKey("version")] = 1
+            }
+            val before = dataStore.data.first().asMap().toMap()
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { store.load() } }
+            val after = dataStore.data.first().asMap().toMap()
+            assertEquals(before, after)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun concurrentLegacyLoadsMigrateOnceAndConcurrentContactSavesStayWhole() = runBlocking {
+        val (file, scope, dataStore, store) = newStore()
+        try {
+            dataStore.edit {
+                it[stringPreferencesKey("destination_ids")] = "5:phone"
+                it[intPreferencesKey("icon_size_dp")] = 64
+                it[intPreferencesKey("version")] = 1
+            }
+            val migrated = (0 until 8).map { async(Dispatchers.IO) { store.load() } }.awaitAll()
+            assertTrue(migrated.all { it == Profile(listOf("phone"), 64) })
+            assertEquals(2, dataStore.data.first()[intPreferencesKey("version")])
+
+            val profiles = (0 until 16).map {
+                Profile(
+                    listOf("app-$it"), 64,
+                    listOf(ContactReference("lookup-$it", "+1 555 010$it"))
+                )
+            }
+            profiles.map { async(Dispatchers.IO) { store.save(it) } }.awaitAll()
+            assertTrue(profiles.contains(store.load()))
         } finally {
             scope.cancel()
             file.delete()
