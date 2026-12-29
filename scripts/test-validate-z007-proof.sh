@@ -21,6 +21,13 @@ git -C "$tmp" merge-base --is-ancestor "$main" "$task"
 if git -C "$tmp" merge-base --is-ancestor "$main" "$divergent"; then
   echo "fixture error: supposedly divergent commit has main as ancestor"; exit 1
 fi
+git -C "$tmp" checkout -q --orphan ancestor-main
+git -C "$tmp" rm -rf . >/dev/null 2>&1 || true
+printf ancestor >"$tmp/ancestor"; git -C "$tmp" add ancestor; git -C "$tmp" commit -qm ancestor
+ancestor="$(git -C "$tmp" rev-parse HEAD)"
+printf main >>"$tmp/ancestor"; git -C "$tmp" commit -qam main-after-ancestor
+main_after_ancestor="$(git -C "$tmp" rev-parse HEAD)"
+git -C "$tmp" checkout -q --detach "$task"
 run() {
   (
     cd "$tmp"
@@ -41,6 +48,7 @@ declare -a cases=(
   "task/Z007|$task|refs/heads/main|$main|$divergent|$task"
   "task/Z007|$task|refs/heads/main|$main|$main|$divergent"
   "task/Z007|$task|refs/heads/main|$divergent|$main|$task"
+  "task/Z007|$ancestor|refs/heads/main|$main_after_ancestor|$main_after_ancestor|$ancestor"
 )
 for case in "${cases[@]}"; do
   IFS='|' read -r branch requested ref event_sha main_ref task_ref <<<"$case"

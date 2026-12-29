@@ -78,6 +78,9 @@ O bootstrap de CI executa `scripts/test-validate-z007-proof.sh` sobre um
 repositório temporário sintético: aceita descendente e rejeita SHA ancestral,
 divergente, inválido/curto/maiúsculo, HEAD desatualizado, branch/ref erradas e
 main divergente. Isso valida somente autorização Git; não demonstra reboot real.
+O teste `scripts/test-z007-workflow-trust.sh` verifica estruturalmente que o
+workflow usa validator do checkout confiável em `github.sha`, não faz checkout
+do alvo e para em PENDING sem comando de harness, secrets ou artifacts.
 
 ## Emulador temporário e limpeza
 
