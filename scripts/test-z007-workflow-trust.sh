@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 python3 - "$repo/.github/workflows/z007-reboot-proof.yml" "$repo/scripts/validate-z007-proof.sh" <<'PY'
-import copy, os, pathlib, subprocess, sys, tempfile, yaml
+import copy, hashlib, os, pathlib, re, subprocess, sys, tempfile, yaml
 
 workflow_path, validator_source = sys.argv[1:]
 raw = pathlib.Path(workflow_path).read_text()
@@ -23,14 +23,56 @@ def structurally_safe(d):
     try:
         def jobsteps(job): return d["jobs"][job]["steps"]
         def named(job, name): return next(s for s in jobsteps(job) if s.get("name") == name)
-        def checkout(job):
+        def flatten(x):
+            if isinstance(x, dict):
+                for k, v in x.items(): yield from flatten(k); yield from flatten(v)
+            elif isinstance(x, list):
+                for v in x: yield from flatten(v)
+            elif isinstance(x, str): yield x
+        if set(d["jobs"]) != {"authorize", "reboot"} or d.get("permissions") != {"contents": "read"}:
+            return False
+        if any(re.search(r"\$\{\{\s*secrets\.", s) for s in flatten(d)): return False
+        if any("upload-artifact" in s or "run-admin-process-restart-test.sh" in s or
+               "pull_request_target" in s or "self-hosted" in s or "target/" in s for s in flatten(d)): return False
+        if any("permissions" in job for job in d["jobs"].values()): return False
+        if any(job.get("runs-on") != "ubuntu-latest" for job in d["jobs"].values()): return False
+        def checkout_step(job):
             cs = [s for s in jobsteps(job) if str(s.get("uses", "")).startswith("actions/checkout@")]
-            return len(cs) == 1 and cs[0].get("with", {}).get("ref") == "${{ github.sha }}" and \
+            return len(cs) == 1 and cs[0].get("uses") == "actions/checkout@11d5960a326750d5838078e36cf38b85af677262" and \
+                cs[0].get("with", {}).get("ref") == "${{ github.sha }}" and \
                 cs[0]["with"].get("path") == "trusted" and cs[0]["with"].get("persist-credentials") is False
+        auth_steps = jobsteps("authorize")
+        reboot_steps = jobsteps("reboot")
+        if len(auth_steps) != 2 or len(reboot_steps) != 6: return False
+        if not checkout_step("authorize") or not checkout_step("reboot"): return False
+        if auth_steps[1].get("name") != "Validate authorization and exact remote HEAD": return False
+        if [s.get("name") for s in reboot_steps[1:]] != [
+            "Confirm checkout identity", None, None,
+            "Install pinned SDK packages", "Run destructive process/reboot harness"
+        ]: return False
+        allowed_actions = {
+            "authorize": ["actions/checkout@11d5960a326750d5838078e36cf38b85af677262"],
+            "reboot": [
+                "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+                "actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3",
+                "android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407",
+            ],
+        }
+        for job in ("authorize", "reboot"):
+            actions = [s["uses"] for s in jobsteps(job) if "uses" in s]
+            if actions != allowed_actions[job]: return False
+        approved_run_hashes = {
+            ("authorize", "Validate authorization and exact remote HEAD"): "029d5285b1d3ba0e9fae57fbd7668a21404358b09d19cce528cc2d2604c28dfa",
+            ("reboot", "Confirm checkout identity"): "354a18710431adba4efa7468d29f6ee82264eec833ccd311425e22d585021b67",
+            ("reboot", "Install pinned SDK packages"): "42a39d4da3fbd9859077d243f256ccf054dd3eaf54cdd9b1ffe6a442a004de4c",
+            ("reboot", "Run destructive process/reboot harness"): "c6407d90e79fb98d7838cdb2e5fb788fb7d855e0ea52868a5a762a2d740aef0a",
+        }
+        for (job, name), digest in approved_run_hashes.items():
+            if hashlib.sha256(named(job, name).get("run", "").encode()).hexdigest() != digest: return False
         auth = named("authorize", "Validate authorization and exact remote HEAD")
         confirm = named("reboot", "Confirm checkout identity")
         pending = named("reboot", "Run destructive process/reboot harness")
-        return checkout("authorize") and checkout("reboot") and \
+        return \
             auth.get("working-directory") == "trusted" and confirm.get("working-directory") == "trusted" and \
             pending.get("working-directory") == "trusted" and \
             "scripts/validate-z007-proof.sh" in auth.get("run", "") and \
@@ -47,6 +89,10 @@ for index, mutate in enumerate((
     lambda d: next(s for s in d["jobs"]["reboot"]["steps"] if s.get("name") == "Confirm checkout identity").update(**{"working-directory": "target"}),
     lambda d: next(s for s in d["jobs"]["authorize"]["steps"] if str(s.get("uses","")).startswith("actions/checkout@"))["with"].update(ref="${{ needs.authorize.outputs.sha }}"),
     lambda d: next(s for s in d["jobs"]["reboot"]["steps"] if s.get("name") == "Run destructive process/reboot harness").update(run="echo PENDING; exit 0"),
+    lambda d: d["jobs"]["reboot"]["steps"].append({"name":"Untrusted target", "run":"target/script"}),
+    lambda d: d["jobs"]["reboot"]["steps"].append({"name":"Artifact", "uses":"actions/upload-artifact@deadbeef"}),
+    lambda d: d["jobs"]["reboot"]["steps"][-1].update(env={"TOKEN":"${{ secrets.TOKEN }}"}),
+    lambda d: next(s for s in d["jobs"]["authorize"]["steps"] if str(s.get("uses","")).startswith("actions/checkout@"))["with"].update(ref="refs/heads/task/Z007"),
 )):
     altered = copy.deepcopy(doc)
     mutate(altered)
@@ -107,5 +153,5 @@ with tempfile.TemporaryDirectory(prefix="z019-workflow-trust-") as td:
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     assert stopped.returncode != 0 and "remote proof PENDING" in stopped.stdout, "PENDING step did not fail"
     assert not marker.exists(), "task-provided malicious script was executed"
-print("PASS: semantic workflow binding, extracted scripts in trusted cwd, malicious target not executed, PENDING fails")
+print("PASS: allowlisted workflow structure, extracted trusted scripts, target not executed, PENDING fails")
 PY
