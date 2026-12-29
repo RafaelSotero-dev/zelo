@@ -28,17 +28,19 @@ class PreviewLaunchTest {
 
     @Test
     fun previewShowsContentWithoutDeviceOwnerPrivilege() {
-        composeRule.onNodeWithText("Telefone").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Telefone. Ação indisponível nesta prévia.").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("WhatsApp").assertIsDisplayed()
-        composeRule.onNodeWithText("Emergência").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Emergência: indisponível nesta prévia; nenhuma chamada será iniciada")
+            .performScrollTo().assertIsDisplayed()
         composeRule.activity.getSystemService(DevicePolicyManager::class.java).also { manager ->
             assertFalse(manager.isDeviceOwnerApp(composeRule.activity.packageName))
         }
     }
 
     @Test
-    fun returningFromSystemHomeReopensSamePreview() {
-        composeRule.onNodeWithText("Telefone").assertIsDisplayed()
+    fun previewCanBeManuallyRelaunchedAfterSystemHome() {
+        composeRule.onNodeWithContentDescription("Telefone. Ação indisponível nesta prévia.")
+            .performScrollTo().assertIsDisplayed()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.injectInputEvent(
             KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HOME), true
@@ -57,8 +59,10 @@ class PreviewLaunchTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         )
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Telefone").assertIsDisplayed()
-        composeRule.onNodeWithText("WhatsApp").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Telefone. Ação indisponível nesta prévia.")
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("WhatsApp. Ação indisponível nesta prévia.")
+            .performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -78,8 +82,10 @@ class PreviewLaunchTest {
             )
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Telefone").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Emergência").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Telefone. Ação indisponível nesta prévia.")
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Emergência: indisponível nesta prévia; nenhuma chamada será iniciada")
+            .performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -99,7 +105,8 @@ class PreviewLaunchTest {
         }
         composeRule.waitForIdle()
         listOf("Telefone", "WhatsApp", "YouTube", "Câmera", "Galeria", "Mensagens").forEach { label ->
-            composeRule.onNodeWithText(label, useUnmergedTree = true).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+            composeRule.onNodeWithContentDescription("$label. Ação indisponível nesta prévia.")
+                .performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         }
         composeRule.onNodeWithContentDescription("Emergência: indisponível nesta prévia; nenhuma chamada será iniciada")
             .performScrollTo().assertIsDisplayed().assertIsNotEnabled()
@@ -107,7 +114,7 @@ class PreviewLaunchTest {
             "Administração indisponível nesta prévia; requer integração de PIN"
         ).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithText("Prévia demonstrativa: nomes e destinos fictícios; ícones originais não disponíveis.")
-            .assertIsDisplayed()
+            .performScrollTo().assertIsDisplayed()
     }
 
     @Test
