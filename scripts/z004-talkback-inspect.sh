@@ -229,7 +229,7 @@ group_absent() {
   ! group_has_live_members "$pid"
 }
 cleanup() {
-  local original=$? cleanup_rc=0
+  local original=$? cleanup_rc=0 avd_removed=0 marker_removed=0
   trap - EXIT INT TERM HUP
   set +e
   stop_owned_group "$emulator_pid" "$emulator_start" emulator || cleanup_rc=1
@@ -237,12 +237,28 @@ cleanup() {
   if owner_valid && [[ "$(realpath "$avd_home" 2>/dev/null)" == "$root/avd" ]] &&
      [[ -d "$avd_home" && ! -L "$avd_home" ]] && (( cleanup_rc == 0 )) &&
      group_absent "$emulator_pid" && group_absent "$adb_pid"; then
-    rm -rf -- "$avd_home" || cleanup_rc=1
+    if rm -rf -- "$avd_home" && [[ ! -e "$avd_home" && ! -L "$avd_home" ]] &&
+       owner_valid && group_absent "$emulator_pid" && group_absent "$adb_pid"; then
+      avd_removed=1
+      if rm -f -- "$owner" && [[ ! -e "$owner" && ! -L "$owner" ]]; then
+        marker_removed=1
+      else
+        echo "cleanup: AVD removed but ownership marker removal could not be confirmed" >&2
+        cleanup_rc=1
+      fi
+    else
+      echo "cleanup: AVD removal could not be confirmed; preserving ownership marker" >&2
+      cleanup_rc=1
+    fi
   else
-    echo "cleanup: preserving run artifacts/AVD because ownership or process teardown was not proven: $root" >&2
+    echo "cleanup: preserving private resources because ownership or process teardown was not proven" >&2
     cleanup_rc=1
   fi
-  echo "private run directory retained only when cleanup ownership was uncertain"
+  if (( avd_removed && marker_removed )); then
+    echo "cleanup: owned AVD and marker removed; only sanitized evidence is retained"
+  else
+    echo "cleanup: private resources retained because safe removal was not proven"
+  fi
   if (( original != 0 )); then exit "$original"; fi
   exit "$cleanup_rc"
 }

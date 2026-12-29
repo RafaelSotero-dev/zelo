@@ -228,6 +228,10 @@ rc=$?
 set -e
 [[ "$rc" != 0 && -f "$tmp/console-spoof/adb.pid" && -f "$tmp/console-spoof/emulator.pid" ]]
 ! grep -q ' devices$' "$tmp/console-spoof/fake-adb.calls"
+failure_token="$(cat "$tmp/console-spoof/OWNER")"
+grep -Fq 'preserving private resources' "$tmp/console-spoof.out"
+! grep -Fq "$failure_token" "$tmp/console-spoof.out"
+[[ -d "$tmp/console-spoof/avd" && -f "$tmp/console-spoof/OWNER" ]]
 check_no_process_leak "$tmp/console-spoof/adb.pid"
 cleanup_mock_process "$tmp/console-spoof/emulator.pid"
 
@@ -288,8 +292,34 @@ exec {input_fd}>&-
 [[ "$rc" != 0 ]]
 ! grep -Fq 'private-user-text' "$tmp/sanitize.out"
 [[ ! -e "$runroot/operator-audio-note.txt" && ! -e "$runroot/accessibility-dumpsys.txt" ]]
+[[ ! -e "$runroot/OWNER" && ! -e "$runroot/avd" ]]
 cleanup_mock_process "$runroot/adb.pid"
 cleanup_mock_process "$runroot/emulator.pid"
+
+# Successful heard path removes token and AVD, retains only sanitized result, and is idempotently refused.
+runroot="$tmp/success"
+input_fifo="$tmp/input-success"
+mkfifo "$input_fifo"
+exec {input_fd}<>"$input_fifo"
+setsid env "${base_env[@]}" Z004_INSPECT_TIMEOUT_SEC=2 Z004_TALKBACK_ROOT="$runroot" \
+  "$repo/scripts/z004-talkback-inspect.sh" 35 <&"$input_fd" >"$tmp/success.out" 2>&1 &
+script_pid=$!
+for _ in {1..300}; do [[ -e "$runroot/settings-launched" ]] && break; sleep .05; done
+[[ -e "$runroot/settings-launched" && -f "$runroot/OWNER" ]]
+success_token="$(cat "$runroot/OWNER")"
+printf 'heard\n' >&"$input_fd"
+set +e; wait "$script_pid"; rc=$?; set -e
+exec {input_fd}>&-
+[[ "$rc" == 0 && ! -e "$runroot/OWNER" && ! -e "$runroot/avd" ]]
+[[ "$(find "$runroot" -maxdepth 1 -type f -printf '%f\\n')" == result.txt ]]
+[[ "$(cat "$runroot/result.txt")" == 'TalkBack bound and operator audio confirmation received; no guest content or operator text retained.' ]]
+! grep -Fq "$success_token" "$tmp/success.out"
+set +e
+env "${base_env[@]}" Z004_TALKBACK_ROOT="$runroot" "$repo/scripts/z004-talkback-inspect.sh" 35 >"$tmp/idempotent.out" 2>&1
+rc=$?
+set -e
+[[ "$rc" != 0 && "$(cat "$runroot/result.txt")" == 'TalkBack bound and operator audio confirmation received; no guest content or operator text retained.' ]]
+! grep -Fq "$success_token" "$tmp/idempotent.out"
 
 # INT/TERM during the bounded manual phase stops only owned groups and preserves an external process.
 sleep 300 & external_pid=$!
@@ -318,11 +348,11 @@ for signal in HUP INT TERM; do
   check_no_process_leak "$runroot/adb.pid"
   check_no_process_leak "$runroot/emulator.pid"
   kill -0 "$external_pid"
-  [[ ! -d "$runroot/avd" ]]
+  [[ ! -d "$runroot/avd" && ! -e "$runroot/OWNER" ]]
 done
 if find "$tmp" -type f \( -name '*.log' -o -name '*dumpsys*' -o -name 'screen.png' -o -name 'window.xml' -o -name 'operator-audio-note.txt' \) |
    grep -q .; then
   echo "unexpected verbose/private evidence artifact retained" >&2
   exit 1
 fi
-echo "PASS: port/transport ownership and spoofing, PID start-time mismatch, owner tamper, HUP/INT/TERM, minimal evidence, and external-process preservation"
+echo "PASS: ownership/spoofing, start-time mismatch, fail-closed preservation, marker cleanup, heard/idempotent success, sanitization, HUP/INT/TERM, and external-process preservation"
