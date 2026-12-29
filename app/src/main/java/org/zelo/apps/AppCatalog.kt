@@ -29,8 +29,17 @@ data class CatalogEntry(
  * Creates safe intents for native installed apps. No package names are assumed;
  * chooser intents let Android resolve ambiguous handlers. ACTION_DIAL never places a call.
  */
-class AppCatalog(private val context: Context) {
-    private val pm: PackageManager get() = context.packageManager
+internal fun interface HandlerResolver {
+    fun handlers(intent: Intent): List<android.content.pm.ResolveInfo>
+}
+
+class AppCatalog internal constructor(
+    private val resolver: HandlerResolver,
+    private val starter: (Intent) -> Unit
+) {
+    constructor(context: Context) : this(HandlerResolver { intent ->
+        context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+    }, { intent -> context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
 
     fun entries(): List<CatalogEntry> = Destination.entries.map { destination ->
         resolve(destination)
@@ -51,7 +60,7 @@ class AppCatalog(private val context: Context) {
     }
 
     private fun query(intent: Intent): List<android.content.pm.ResolveInfo> = try {
-        pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        resolver.handlers(intent)
     } catch (_: RuntimeException) {
         emptyList()
     }
@@ -71,7 +80,7 @@ class AppCatalog(private val context: Context) {
         val entry = resolve(destination)
         val intent = entry.intent ?: return false
         return try {
-            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            starter(intent)
             true
         } catch (_: RuntimeException) {
             false
