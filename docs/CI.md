@@ -11,13 +11,19 @@ rev. 1 e 35 rev. 2, emulator 37.3.10, platform-tools 37.0.3, imagens API 31
 rev. 14 e API 35 rev. 9). Mudança de revisão estável exige atualização explícita
 dos valores e nova validação da matriz.
 
-## Sequência local e pré-PR
+## Revisão e CI remota
 
-QA pode aprovar o pré-PR após revisão local e reprodução dos gates e cenários de
-hooks. Após as duas rodadas e o aceite no SHA final publicado, QA usa a skill
-`zelo-pr` para abrir ou retomar o PR, verificar os gates, integrar e limpar a
-worktree. Qualquer commit posterior invalida a aprovação: QA deve revisar o novo
-SHA e repetir os gates antes de prosseguir.
+A revisão local do QA limita-se a diff, código e aceite da task. Não executar
+builds, testes, linters, scripts de verificação, MCP, Maestro ou emuladores na
+máquina local. O GitHub Actions executa os checks automatizados nas APIs 31/35;
+falha ou ausência de check é bloqueante. Após a análise, QA abre/retoma o PR e
+só integra com todos os checks remotos obrigatórios verdes, conforme
+`zelo-pr`. Qualquer commit ou mudança de base exige nova análise e CI remota.
+
+**Transição ainda bloqueada:** a política atualmente integrada exige duas
+rodadas locais e status QA publicado antes do PR, em conflito com o fluxo acima.
+Esta edição não revoga a regra integrada nem muda os pré-requisitos da skill;
+PM deve decidir a transição antes de qualquer afirmação de conformidade ou PASS.
 
 ## Habilitação de branch protection
 
@@ -41,8 +47,9 @@ jobs do workflow e confirmar o quarto contexto `Zelo QA` no SHA aprovado. Em
 seguida, criar no mesmo PR um commit temporário e controlado que faça somente
 `Android gates (API 31)` falhar deliberadamente. Verificar que o check requerido
 fica vermelho e que o merge fica bloqueado; não fazer merge. Corrigir/reverter
-com um novo commit sem force push. O SHA mudou: QA repete a revisão e os gates e
-publica `Zelo QA=success` no novo SHA. CI confirma que o PR voltou a verde nos
+com um novo commit sem force push. O SHA mudou: QA repete a análise de código e
+a CI remota repete os gates. O status QA no novo SHA continua sujeito à decisão
+de transição descrita acima. CI confirma que o PR voltou a verde nos
 quatro contextos, sem conflitos ou pendências, antes de qualquer merge. Não
 deixar a task em estado vermelho ou com QA desatualizado.
 
@@ -96,12 +103,12 @@ obrigatória.
 
 ## Emulador temporário e limpeza
 
-`scripts/run-android-tests.sh 31|35` é o executor local e do job Android. O
-bootstrap executa `scripts/test-run-android-tests.sh`, que usa ferramentas
+`scripts/run-android-tests.sh 31|35` é usado somente pelo job Android no GitHub. O
+bootstrap remoto executa `scripts/test-run-android-tests.sh`, que usa ferramentas
 mockadas para cobrir sucesso, falha Gradle/boot, INT/TERM repetidos durante
 teste, processo que ignora TERM, descendente persistente após saída do líder,
-falha de cleanup, preservação de exit codes e processo externo intacto. O local
-usa `ANDROID_CMDLINE_TOOLS=12.0`; o workflow usa a revisão fornecida pelo
+falha de cleanup, preservação de exit codes e processo externo intacto. O job
+usa a revisão fornecida pelo
 setup-android fixado (12266719), sob `cmdline-tools/latest`. O executor reserva
 porta TCP própria do servidor ADB e porta console par do emulador entre
 5554–5680 (ADB do emulador na porta seguinte); falha se uma porta estiver
@@ -129,7 +136,7 @@ O teste `returningFromSystemHomeReopensSamePreview` envia Home ao sistema,
 aguarda a Activity sair de STARTED e relança o pacote, então verifica textos
 visíveis. Isso demonstra saída via Home e reabertura da Activity por intent; não
 testa Zelo como launcher padrão, persistência de perfil nem aceite U1.
-# CI e automação de interface
+## CI e automação de interface
 
 Os gates Android existentes executam em CI em AVDs API 31 e 35; os testes
 instrumentados permanecem obrigatórios. O cenário `.maestro/preview-home.yaml`
@@ -153,65 +160,10 @@ substitui o bloqueio de política acima, isolamento nem aprovação. O teste usa
 stubs e comprova que, sem a variável, o helper falha antes de chamar ADB/Maestro;
 Maestro não é executado localmente.
 
-Antes de abrir OpenCode na worktree, executar `npm ci --ignore-scripts
---no-audit --no-fund`. O OpenCode configura `mcp.servers.mobile-next` como
-servidor local instalado a partir de `package-lock.json`, com a árvore transitiva e
-integrities versionadas, mas o mantém desabilitado até provar isolamento ADB
-privado. A versão direta é `@mobilenext/mobile-mcp@1.0.25`;
-o npm publica
-`sha512-/qLdxapTDDpuQ9em4xrdkXGyAXlSHd1B9dvfKqtgQ5FcsBMxryzUFhqCXwCblW2Hdw/lSBqJM5LOSty2WBhj8g==`.
-Inspecionei o código lockfile-pinado: `server.js` retorna de `posthog()` quando
-`MOBILEMCP_DISABLE_TELEMETRY` é truthy; a config passa `"1"` e `DO_NOT_TRACK=1`.
-A dependência Node `mobilewright` também contém PostHog/Scarf: `telemetry.js`
-lê `MOBILEWRIGHT_DISABLE_TELEMETRY` e `scarf()` retorna quando desabilitada; a
-config passa `"1"`. `mobile-mcp` inicia mobilecli via `child_process` sem
-substituir `env`, que herda o ambiente do servidor. O gate
-`scripts/test-mobilemcp-config.sh` verifica versões/config e esses guards.
-O código-fonte público do tag mobilecli `1.0.32` (commit
-`b1b68e00b5fd2c8730855180a23b6d1d6c3174c5`) não contém referências a
-telemetry/PostHog/Scarf, mas não há aqui prova independente de reprodução do
-binário npm a partir desse source; não alegar garantia end-to-end para
-telemetria interna de binário.
-Node `22.15.0` e npm `10.9.2` estão fixados em `.nvmrc`, `package.json`,
-`package-lock.json` e CI (`setup-node` pinado); `engine-strict=true` e
-`scripts/check-node-toolchain.sh` falham em mismatch. Selecione Node com
-`nvm use` ou equivalente e execute o check antes de `npm ci`; CI faz o mesmo.
-O MCP usa ADB e pode enxergar/controlar qualquer dispositivo visível ao servidor
-ADB a que se conecta; isso não é sandbox. Um boundary descartável sem
-passthrough USB continua sendo a opção de isolamento mais forte, mas não é
-pré-condição única aprovada para um teste local em host sem aparelhos. A
-alternativa local é uma redução de risco operacional, não isolamento absoluto:
-
-1. Antes e durante o ensaio, o operador confirma que dispositivos pessoais USB
-   estão desconectados e depuração sem fio desligada. Confirmar primeiro que o
-   daemon compartilhado já existe; consultar `adb devices -l` de forma não
-   destrutiva antes do setup, antes de iniciar MCP,
-   antes de cada interação e ao final; nunca executar `adb kill-server`,
-   reiniciar o servidor compartilhado ou autorizar/operar serial inesperado.
-   Se qualquer consulta falhar ou listar dispositivo diferente do AVD aprovado,
-   parar imediatamente e manter MCP disabled. Consultas periódicas reduzem,
-   mas não eliminam corrida TOCTOU: reconexão pode ocorrer entre inspeção e
-   ação; se essa possibilidade não puder ser controlada pelo operador, não
-   prosseguir.
-2. Criar um AVD descartável, sem dados pessoais, e um servidor ADB privado em
-   porta/socket dedicado. Não reutilizar o servidor compartilhado. Confirmar
-   propriedade do AVD/serial e API; antes de qualquer comando MCP, o ADB privado
-   deve listar somente esse AVD e o inventário do host deve continuar sem
-   dispositivos reais.
-3. Demonstrar o caminho real OpenCode → processo MCP → ADB privado: com a
-   configuração ainda inicialmente disabled, habilitar apenas para o ensaio
-   aprovado, confirmar que o processo MCP recebe endpoint/ambiente ADB privado,
-   e verificar pelo retorno MCP que o serial/API é exatamente o AVD descartável.
-   Não basta provar isolamento de porta, existência de um socket privado ou
-   testar apenas o CLI ADB.
-
-Neste ambiente a inspeção observou um servidor ADB já existente em
-`127.0.0.1:5037`; uma consulta `adb devices -l` retornou lista vazia. Isso é
-somente evidência pontual, não controla reconexão nem prova o ADB privado. A
-configuração OpenCode permanece `disabled: true`; não foi habilitada nem foi
-iniciado AVD/MCP. Portanto o gate de isolamento segue **BLOCKED** até que o
-processo real OpenCode→MCP→ADB privado possa ser demonstrado com as verificações
-acima, sem exposição a aparelho pessoal.
+O MCP local `mobile-next` e sua árvore Node foram removidos: não são necessários
+ao CI Android, não substituem os testes instrumentados e não fazem parte do
+fluxo de validação local. Não instalar dependências npm específicas de MCP nem
+iniciar ADB/AVD para QA local.
 
 O cenário é somente smoke de layout: abre a Home preview, confirma título,
 faz swipe seguro e confirma emergência. Os controles de destino e emergência

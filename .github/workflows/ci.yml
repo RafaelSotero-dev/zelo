@@ -17,10 +17,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22.15.0
-          check-latest: false
       - name: Validar planejamento, agentes e hooks
         shell: bash
         run: |
@@ -36,18 +32,13 @@ jobs:
           sh -n scripts/install-hooks.sh
           bash -n scripts/run-android-tests.sh scripts/test-run-android-tests.sh
           scripts/test-run-android-tests.sh
-          bash -n scripts/run-maestro-smoke.sh scripts/test-run-maestro-smoke.sh scripts/check-node-toolchain.sh scripts/test-node-toolchain.sh
+          bash -n scripts/run-maestro-smoke.sh scripts/test-run-maestro-smoke.sh
           scripts/test-run-maestro-smoke.sh
           PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" python3 -m py_compile scripts/write-ci-evidence.py scripts/test-ci-evidence.py
           scripts/test-ci-evidence.py
-          bash -n scripts/test-maestro-evidence.sh scripts/publish-ci-evidence.sh scripts/check-node-toolchain.sh scripts/test-node-toolchain.sh
+          bash -n scripts/test-maestro-evidence.sh scripts/publish-ci-evidence.sh
           scripts/test-maestro-evidence.sh
-          bash -n scripts/test-mobilemcp-config.sh
           bash -n scripts/verify-maestro-analytics.sh
-          scripts/check-node-toolchain.sh
-          scripts/test-node-toolchain.sh
-          npm ci --ignore-scripts --no-audit --no-fund
-          scripts/test-mobilemcp-config.sh
           bash -n scripts/validate-z007-proof.sh scripts/test-validate-z007-proof.sh
           scripts/test-validate-z007-proof.sh
           bash -n scripts/test-z007-workflow-trust.sh

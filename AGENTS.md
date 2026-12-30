@@ -6,11 +6,11 @@ Objetivo: tornar um Android simples de usar para idosos e pessoas que precisam d
 
 ## Regras
 
-- O QA é responsável pelo PR. Após as duas rodadas e o aceite publicado no SHA final, executar a [skill zelo-pr](.opencode/skills/zelo-pr/SKILL.md). Não delegar a integração a outro agente. O pipeline do GitHub continua obrigatório.
+- O QA é responsável pelo PR. A revisão local limita-se a diff, código e aceite da task; não executar gates locais. O GitHub Actions executa os gates automatizados. Após a análise, usar a [skill zelo-pr](.opencode/skills/zelo-pr/SKILL.md) e integrar somente com checks remotos verdes. A transição ainda conflita com a política integrada de duas rodadas locais; parar e reportar ao PM, sem declarar PASS, até decisão explícita.
 
 - KISS: a solução mais simples que satisfaz o aceite. Prefira APIs oficiais, um módulo e mudanças pequenas. Nada de abstrações ou dependências especulativas.
-- O código é a fonte da verdade. Em qualquer dúvida, leia primeiro implementação, manifest, configuração, testes e histórico; reproduza o comportamento. Se faltar código ou houver divergência com o requisito, registre a lacuna e leve a decisão ao PM. Não invente comportamento nem altere o aceite para passar.
-- Leia [design](docs/DESIGN.md), [plano](docs/PLANO.md) e [fluxo obrigatório](docs/FLUXO.md) antes de agir. Toda mudança, inclusive documentação, requer branch e worktree exclusivas por task. Worktrees novas são exclusivas para novas features/tasks, nunca para atividades auxiliares da própria task: testes, documentação, revisão e correções auxiliares pertencem à branch e worktree da task existente, com um escritor por vez. Nunca edite a checkout principal, compartilhe uma worktree entre implementadores ou integre diretamente na main.
+- O código é a fonte da verdade. Em qualquer dúvida, leia primeiro implementação, manifest, configuração, testes e histórico; não execute reprodução local. Se faltar código ou houver divergência com o requisito, registre a lacuna e leve a decisão ao PM. Não invente comportamento nem altere o aceite para passar.
+- Leia [design](docs/DESIGN.md), [plano](docs/PLANO.md) e [fluxo obrigatório](docs/FLUXO.md) antes de agir. Toda mudança, inclusive documentação, requer branch e worktree exclusivas por task. Worktrees novas são exclusivas para novas features/tasks, nunca para atividades auxiliares da própria task: documentação, revisão e correções auxiliares pertencem à branch e worktree da task existente, com um escritor por vez. Não execute builds, testes, linters, scripts de verificação, MCP, Maestro ou emuladores localmente; esses gates rodam no GitHub Actions. Nunca edite a checkout principal, compartilhe uma worktree entre implementadores ou integre diretamente na main.
 
 ## Requisitos funcionais
 
