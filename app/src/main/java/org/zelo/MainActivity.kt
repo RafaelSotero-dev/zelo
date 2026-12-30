@@ -114,8 +114,7 @@ private fun ZeloPreview() {
     MaterialTheme {
             Surface(color = Color(0xFFFAFAFA)) {
             Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -149,7 +148,10 @@ private fun ZeloPreview() {
                     R.string.camera, R.string.gallery, R.string.messages
                 )
                 val displayedLabels = labels.map { stringResource(it) }
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                BoxWithConstraints(
+                    modifier = Modifier.weight(1f, fill = true).fillMaxWidth()
+                        .verticalScroll(rememberScrollState()).testTag("preview_grid_scroll")
+                ) {
                     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
                     val measuredWidth = minOf(maxWidth, configuration.screenWidthDp.dp)
                     val twoColumns = measuredWidth >= 280.dp && configuration.fontScale < 1.75f
@@ -192,9 +194,9 @@ private fun ZeloPreview() {
                             Spacer(Modifier.height(4.dp))
                         }
                     }
+                    TextButtonAdminPlaceholder()
                 }
                 Spacer(Modifier.height(8.dp))
-                TextButtonAdminPlaceholder()
                 val emergencyDescription = stringResource(R.string.emergency_preview_accessibility)
                 Button(
                     onClick = {},
@@ -203,9 +205,10 @@ private fun ZeloPreview() {
                         disabledContainerColor = Color(0xFF971B1B),
                         disabledContentColor = Color.White
                     ),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).semantics {
-                        contentDescription = emergencyDescription
-                    }
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        .testTag("preview_emergency").semantics {
+                            contentDescription = emergencyDescription
+                        }
                 ) {
                     Text(
                         stringResource(R.string.emergency),

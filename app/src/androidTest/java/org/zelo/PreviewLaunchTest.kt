@@ -8,6 +8,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.semantics.SemanticsProperties
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,7 +34,7 @@ class PreviewLaunchTest {
         composeRule.onNodeWithContentDescription("Telefone. Ação indisponível nesta prévia.").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("WhatsApp").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Emergência: indisponível nesta prévia; nenhuma chamada será iniciada")
-            .performScrollTo().assertIsDisplayed()
+            .assertIsDisplayed()
         composeRule.activity.getSystemService(DevicePolicyManager::class.java).also { manager ->
             assertFalse(manager.isDeviceOwnerApp(composeRule.activity.packageName))
         }
@@ -86,26 +88,13 @@ class PreviewLaunchTest {
         composeRule.onNodeWithContentDescription("Telefone. Ação indisponível nesta prévia.")
             .performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Emergência: indisponível nesta prévia; nenhuma chamada será iniciada")
-            .performScrollTo().assertIsDisplayed()
+            .assertIsDisplayed()
     }
 
     @Test
     fun narrowLargeFontPreviewKeepsAllActionsVisibleByScrollingAndDisabled() {
-        composeRule.activityRule.scenario.onActivity { activity ->
-            val configuration = Configuration(activity.resources.configuration).apply {
-                fontScale = 2f
-                screenWidthDp = 320
-            }
-            val metrics = activity.resources.displayMetrics
-            metrics.widthPixels = (320 * metrics.density).toInt()
-            metrics.densityDpi = (metrics.density * DisplayMetrics.DENSITY_DEFAULT).toInt()
-            activity.resources.updateConfiguration(configuration, metrics)
-            activity.window.setLayout(
-                (320 * metrics.density).toInt(),
-                WindowManager.LayoutParams.MATCH_PARENT
-            )
-        }
-        composeRule.waitForIdle()
+        setNarrowLargeFontConfiguration()
+        assertEffectiveComposeFontScale(2f)
         val firstRow = rowActionTags("preview_row_0")
         assertTrue(
             "320dp/200% deve usar uma coluna; row0=$firstRow",
@@ -120,12 +109,24 @@ class PreviewLaunchTest {
                 .performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         }
         composeRule.onNodeWithContentDescription("Emergência: indisponível nesta prévia; nenhuma chamada será iniciada")
-            .performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+            .assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithContentDescription(
             "Administração indisponível nesta prévia; requer integração de PIN"
         ).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithText("Prévia demonstrativa: nomes e destinos fictícios; ícones originais não disponíveis.")
-            .performScrollTo().assertIsDisplayed()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun emergencyStaysVisibleWhileGridScrollsAt320DpAndEffective200Percent() {
+        setNarrowLargeFontConfiguration()
+        assertEffectiveComposeFontScale(2f)
+        val emergency = composeRule.onNodeWithTag("preview_emergency")
+        emergency.assertIsDisplayed()
+        composeRule.onNodeWithTag("preview_grid_scroll").performTouchInput { swipeUp() }
+        emergency.assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Telefone. Ação indisponível nesta prévia.")
+            .assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test
@@ -159,6 +160,33 @@ class PreviewLaunchTest {
             .fetchSemanticsNode().children.mapNotNull { child ->
                 runCatching { child.config[SemanticsProperties.TestTag] }.getOrNull()
             }.toSet()
+
+    private fun setNarrowLargeFontConfiguration() {
+        composeRule.activityRule.scenario.onActivity { activity ->
+            val configuration = Configuration(activity.resources.configuration).apply {
+                fontScale = 2f
+                screenWidthDp = 320
+            }
+            val metrics = activity.resources.displayMetrics
+            metrics.widthPixels = (320 * metrics.density).toInt()
+            metrics.densityDpi = (metrics.density * DisplayMetrics.DENSITY_DEFAULT).toInt()
+            activity.resources.updateConfiguration(configuration, metrics)
+            activity.window.setLayout(
+                (320 * metrics.density).toInt(),
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun assertEffectiveComposeFontScale(expected: Float) {
+        val effective = composeRule.onNodeWithTag("preview_emergency")
+            .fetchSemanticsNode().layoutInfo.density.fontScale
+        assertTrue(
+            "Compose fontScale deve ser $expected, escala efetiva=$effective",
+            kotlin.math.abs(effective - expected) < 0.01f
+        )
+    }
 
     @Test
     fun clockShowsTimeAndAdvancesAtTheNextMinute() {
