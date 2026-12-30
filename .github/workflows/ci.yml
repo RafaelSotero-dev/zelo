@@ -197,7 +197,7 @@ jobs:
           MAESTRO_CLI_NO_ANALYTICS: 'true'
           MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
           MAESTRO_DISABLE_UPDATE_CHECK: 'true'
-          MAESTRO_BIN: ${{ runner.temp }}/maestro/bin/maestro
+          MAESTRO_BIN: ${{ steps.maestro-install.outcome == 'success' && format('{0}/maestro/bin/maestro', runner.temp) || '' }}
           ZELO_RUN_ROOT: ${{ runner.temp }}/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: scripts/run-android-tests.sh "${{ matrix.api-level }}" --stacktrace
       - name: Criar evidência mínima sanitizada
