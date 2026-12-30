@@ -135,11 +135,6 @@ Os gates Android existentes executam em CI em AVDs API 31 e 35; os testes
 instrumentados permanecem obrigatórios. O cenário `.maestro/preview-home.yaml`
 é uma especificação inicial da Home preview, não substitui testes instrumentados.
 
-O workflow baixa a release oficial `cli-2.14.0` do repositório
-`mobile-dev-inc/Maestro` e valida SHA-256
-`8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500` antes de
-extrair. Executa o cenário somente no AVD isolado já criado pelo runner de
-testes, depois dos instrumentados. A CLI é invocada com
 Em `cli-2.14.0`, a inspeção anterior de bytecode com `javap` observou a leitura
 de `MAESTRO_CLI_NO_ANALYTICS` e um desvio de dispatch. Isso é evidência parcial,
 não comprova desativação integral de toda telemetria, inclusive em `--version`.
@@ -181,16 +176,42 @@ Node `22.15.0` e npm `10.9.2` estão fixados em `.nvmrc`, `package.json`,
 `package-lock.json` e CI (`setup-node` pinado); `engine-strict=true` e
 `scripts/check-node-toolchain.sh` falham em mismatch. Selecione Node com
 `nvm use` ou equivalente e execute o check antes de `npm ci`; CI faz o mesmo.
-O MCP usa ADB, pode enxergar qualquer dispositivo no servidor ao qual conecta,
-e a configuração não é sandbox. O isolamento real do MCP permanece BLOCKED:
-porta/socket privados não limitam descoberta de dispositivos e `--one-device`
-do ADB é documentado para USB, não prova isolamento de emuladores. Desbloquear
-somente com um boundary descartável sem passthrough de `/dev/bus/usb` (por
-exemplo, VM/container isolado), em que o mesmo boundary inicia um AVD efêmero,
-seu ADB privado e o processo MCP, sem socket ADB do host montado. Verificar que
-o ADB no boundary lista apenas esse AVD API e que MCP retorna/interage com o
-mesmo serial. Sem tal ambiente, manter MCP desabilitado; não usar o servidor
-ADB compartilhado.
+O MCP usa ADB e pode enxergar/controlar qualquer dispositivo visível ao servidor
+ADB a que se conecta; isso não é sandbox. Um boundary descartável sem
+passthrough USB continua sendo a opção de isolamento mais forte, mas não é
+pré-condição única aprovada para um teste local em host sem aparelhos. A
+alternativa local é uma redução de risco operacional, não isolamento absoluto:
+
+1. Antes e durante o ensaio, o operador confirma que dispositivos pessoais USB
+   estão desconectados e depuração sem fio desligada. Confirmar primeiro que o
+   daemon compartilhado já existe; consultar `adb devices -l` de forma não
+   destrutiva antes do setup, antes de iniciar MCP,
+   antes de cada interação e ao final; nunca executar `adb kill-server`,
+   reiniciar o servidor compartilhado ou autorizar/operar serial inesperado.
+   Se qualquer consulta falhar ou listar dispositivo diferente do AVD aprovado,
+   parar imediatamente e manter MCP disabled. Consultas periódicas reduzem,
+   mas não eliminam corrida TOCTOU: reconexão pode ocorrer entre inspeção e
+   ação; se essa possibilidade não puder ser controlada pelo operador, não
+   prosseguir.
+2. Criar um AVD descartável, sem dados pessoais, e um servidor ADB privado em
+   porta/socket dedicado. Não reutilizar o servidor compartilhado. Confirmar
+   propriedade do AVD/serial e API; antes de qualquer comando MCP, o ADB privado
+   deve listar somente esse AVD e o inventário do host deve continuar sem
+   dispositivos reais.
+3. Demonstrar o caminho real OpenCode → processo MCP → ADB privado: com a
+   configuração ainda inicialmente disabled, habilitar apenas para o ensaio
+   aprovado, confirmar que o processo MCP recebe endpoint/ambiente ADB privado,
+   e verificar pelo retorno MCP que o serial/API é exatamente o AVD descartável.
+   Não basta provar isolamento de porta, existência de um socket privado ou
+   testar apenas o CLI ADB.
+
+Neste ambiente a inspeção observou um servidor ADB já existente em
+`127.0.0.1:5037`; uma consulta `adb devices -l` retornou lista vazia. Isso é
+somente evidência pontual, não controla reconexão nem prova o ADB privado. A
+configuração OpenCode permanece `disabled: true`; não foi habilitada nem foi
+iniciado AVD/MCP. Portanto o gate de isolamento segue **BLOCKED** até que o
+processo real OpenCode→MCP→ADB privado possa ser demonstrado com as verificações
+acima, sem exposição a aparelho pessoal.
 
 O cenário é somente smoke de layout: abre a Home preview, confirma título,
 faz swipe seguro e confirma emergência. Os controles de destino e emergência
