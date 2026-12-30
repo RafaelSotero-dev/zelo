@@ -1,50 +1,27 @@
 # Checkpoint do Zelo
 
 **Data:** 2026-12-29
-**Referência:** base `9936d8c7b767b791b9cab36076fa84e34612b0b0` (Z003, PR #10).
-Este retrato descreve somente o código e o plano nessa base; não é status sempre atual.
+**Referência:** base `556678727de830ee646ca1459018481b03b29f85` (main após Z019). Retrato datado, não status imutável.
 
-## Integrado nesta primeira iteração
+## Integrado na primeira iteração
 
-- **Z000/Z014:** processo, plano e baseline Android 12+; API 31 e 35 em emuladores,
-  sem prometer comportamento uniforme em aparelhos/OEM.
-- **Z001/Z015:** módulo Android Kotlin/Compose, wrapper e APK de prévia; QA conduz
-  integração pelo fluxo e skill próprios.
-- **Z002:** CI de PR com gates Android e emuladores Google APIs API 31/35; exige
-  `/dev/kvm` acessível e aceleração funcional, falhando fechado se indisponíveis.
-- **Z006:** perfil validado e persistido localmente em DataStore v3, incluindo
-  referências de contatos e números regionais de emergência, com migração e testes.
-- **Z003:** prova mecânica Device Owner em AVD descartável. API 31 passou; API 35
-  AOSP/default passou, mas API 35 Google APIs ficou BLOCKED por rejeição do DPM
-  (contas no dispositivo). A prova usa APK debug `testOnly`, admin vazio e não
-  aplica políticas: não comprova Device Owner de produção nem quiosque.
-- **Z016:** requisito da tela própria de emergência formalizado no contrato e
-  design; a tela e o fluxo ainda não estão implementados.
+- **Z001/Z015:** módulo Kotlin/Compose e wrapper; fluxo de QA/skill.
+- **Z002:** CI com quatro checks, limpeza/AVD e gates Android.
+- **Z003:** prova debug `testOnly` em API 31 Google e API 35 AOSP. API 35 Google APIs teve bloqueio de Device Owner; não comprova provisionamento de produção, políticas nem quiosque.
+- **Z005:** catálogo/resolução por intents, inclusive telefonia, sem iniciar chamada.
+- **Z006:** DataStore v3 com contatos/referências e números opcionais de emergência.
+- **Z016:** requisito de tela própria de emergência formalizado, ainda não entregue.
+- **Z019:** workflow manual de prova Z007 permanece PENDING/fail-closed; não executa a prova remota.
 
-## Em andamento ou pendente — não considerar integrado
+## Estado observado nas worktrees
 
-- **Z004:** Home ainda é prévia estática; teste do layout estreito/fonte grande
-  não substitui o aceite de TalkBack, launcher e retorno/Home.
-- **Z005:** catálogo/resolução de apps está em correção; não há experiência completa
-  conectada à Home.
-- **Z007:** PIN e harness de reinício estão em correção; não declarar administração
-  autenticada pronta.
-- **Z008:** recuperação autenticada e retirada controlada ainda pendentes.
-- **Z009:** integração da Home, apps, contatos, emergência e editor pendente.
-- **Z010:** políticas de quiosque pendentes e dependem de Z008, Z009 e Z017.
-- **Z011:** manutenção temporária pendente, após Z010.
-- **Z012:** E2E real das histórias U1–U6 e guia de instalação/atualização/
-  recuperação/desprovisionamento pendentes; testes unitários ou instrumentados
-  isolados não equivalem a esses cenários.
-- **Z013:** validação de publicação/atualização pendente, após Z012.
-- **Z017:** tela própria de emergência, configuração e testes em API 31/35 pendentes;
-  requisito formalizado não significa funcionalidade entregue.
+- **Z004 — trabalho local não integrado** (`840173f35a863397c428b428b7446e6768ba88c3`): branch não ancestral de main; preview/tests 29/API. TalkBack não validado e retorno real pelo botão Home pendente.
+- **Z007** (`021f2b5346e12972f62ec98e0eefc2fd3f60a1bf`): alterações não commitadas preservadas; não resetar. PIN não aprovado; provas de processo e reboot pendentes. Falha ou ausência de evidência na prova de morte do processo/reboot mantém Z007 BLOCKED, nunca PASS; tasks independentes podem continuar.
 
-## Limites importantes
+## Pendências e retomada
 
-- Sem bloqueio deliberado: não há Lock Task nem políticas de Device Owner aplicadas.
-- A prova test-only não valida produção, remoção de owner de produção, recuperação
-  de políticas, nem comportamento Google APIs API 35. O gate CI Google APIs é
-  independente e permanece obrigatório.
-- Não afirmar que U1–U6, recuperação, Keystore/admin, emergência ou homologação
-  estão concluídos com base apenas no bootstrap e nos testes atuais.
+- **Primeiro:** preservar Z007 intacta; formalizar decisões abaixo no plano em task/worktree próprias e alinhar Z004/Z007. Depois implementar por dependências e QA; nunca editar a checkout main.
+- Decisões de retomada do usuário, ainda a formalizar no plano (não implementadas): avaliação externa/manual de acessibilidade, incluindo escuta TalkBack, na homologação quando houver versão de teste (Z012), sem remover testes automatizados; implementar e validar retorno real Home em Z010, preservando U1 e E2E Z012; provar morte de processo e reboot do PIN em emulador efêmero GitHub-hosted já existente, sem novo sandbox customizado. Exige workflow confiável revisado, SHA aprovado e sem secrets; processo antes e reboot depois em API 31/35, QA em duas rodadas antes do PR.
+- **Z008–Z013:** recuperação/retirada, integração, política, manutenção, E2E/homologação e publicação continuam conforme dependências do plano; não presumir concluídos.
+- **Z017:** tela própria acessível sem PIN com polícia, bombeiros, ambulância e defesa civil; cuidador configura números regionais, categoria sem número abre discador vazio e configurada preenche sem chamar. Emergência do sistema continua no lockscreen; atalhos de contatos preservam confirmação. Agenda de contatos, permissão/UX e integração Z009 permanecem futuras.
+- Não afirmar cobertura OEM, prazos ou status imutáveis; requisito formalizado não é funcionalidade entregue.
