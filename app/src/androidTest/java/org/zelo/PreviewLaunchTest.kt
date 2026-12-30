@@ -122,11 +122,41 @@ class PreviewLaunchTest {
         setNarrowLargeFontConfiguration()
         assertEffectiveComposeFontScale(2f)
         val emergency = composeRule.onNodeWithTag("preview_emergency")
+        val emergencyTopBefore = emergency.fetchSemanticsNode().boundsInRoot.top
+        val firstAction = composeRule.onNodeWithContentDescription(
+            "Telefone. Ação indisponível nesta prévia."
+        )
+        val firstActionTopBefore = firstAction.fetchSemanticsNode().boundsInRoot.top
         emergency.assertIsDisplayed()
         composeRule.onNodeWithTag("preview_grid_scroll").performTouchInput { swipeUp() }
         emergency.assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Telefone. Ação indisponível nesta prévia.")
-            .assertIsDisplayed().assertIsNotEnabled()
+        val emergencyTopAfter = emergency.fetchSemanticsNode().boundsInRoot.top
+        val firstActionTopAfter = firstAction.fetchSemanticsNode().boundsInRoot.top
+        assertTrue(
+            "gesto deve deslocar a grade; antes=$firstActionTopBefore depois=$firstActionTopAfter",
+            firstActionTopAfter < firstActionTopBefore
+        )
+        assertTrue(
+            "emergência deve permanecer fixa; antes=$emergencyTopBefore depois=$emergencyTopAfter",
+            kotlin.math.abs(emergencyTopAfter - emergencyTopBefore) < 1f
+        )
+        emergency.assertIsDisplayed()
+    }
+
+    @Test
+    fun gridAndAdministrationHaveNonOverlappingBoundsAt320DpAnd200Percent() {
+        setNarrowLargeFontConfiguration()
+        assertEffectiveComposeFontScale(2f)
+        val phone = composeRule.onNodeWithContentDescription(
+            "Telefone. Ação indisponível nesta prévia."
+        ).fetchSemanticsNode().boundsInRoot
+        val administration = composeRule.onNodeWithContentDescription(
+            "Administração indisponível nesta prévia; requer integração de PIN"
+        ).fetchSemanticsNode().boundsInRoot
+        assertFalse(
+            "administração não pode sobrepor a primeira ação: phone=$phone admin=$administration",
+            phone.overlaps(administration)
+        )
     }
 
     @Test

@@ -157,44 +157,44 @@ private fun ZeloPreview() {
                     val twoColumns = measuredWidth >= 280.dp && configuration.fontScale < 1.75f
                     val rows = if (twoColumns) displayedLabels.chunked(2) else displayedLabels.map(::listOf)
                     Column(modifier = Modifier.fillMaxWidth()) {
-                    rows.forEachIndexed { rowIndex, row ->
+                        rows.forEachIndexed { rowIndex, row ->
                             Row(modifier = Modifier.fillMaxWidth().testTag("preview_row_$rowIndex")) {
                                 row.forEach { label ->
-                                Button(
-                                    onClick = {},
-                                    enabled = false,
-                                    colors = ButtonDefaults.buttonColors(
-                                        disabledContainerColor = Color(0xFFE0E0E0),
-                                        disabledContentColor = Color(0xFF171717)
-                                    ),
-                                    modifier = Modifier.weight(1f).padding(6.dp)
-                                        .heightIn(min = 84.dp).testTag("preview_action_$label").semantics {
-                                            contentDescription = "$label. $unavailableAction"
-                                        }
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            stringResource(R.string.preview_icon_placeholder),
-                                            fontSize = 24.sp,
-                                            color = Color(0xFF171717),
-                                            modifier = Modifier.semantics {
-                                                contentDescription = iconAccessibility
+                                    Button(
+                                        onClick = {},
+                                        enabled = false,
+                                        colors = ButtonDefaults.buttonColors(
+                                            disabledContainerColor = Color(0xFFE0E0E0),
+                                            disabledContentColor = Color(0xFF171717)
+                                        ),
+                                        modifier = Modifier.weight(1f).padding(6.dp)
+                                            .heightIn(min = 84.dp).testTag("preview_action_$label").semantics {
+                                                contentDescription = "$label. $unavailableAction"
                                             }
-                                        )
-                                        Text(
-                                            label,
-                                            fontSize = 20.sp,
-                                            color = Color(0xFF171717)
-                                        )
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(
+                                                stringResource(R.string.preview_icon_placeholder),
+                                                fontSize = 24.sp,
+                                                color = Color(0xFF171717),
+                                                modifier = Modifier.semantics {
+                                                    contentDescription = iconAccessibility
+                                                }
+                                            )
+                                            Text(
+                                                label,
+                                                fontSize = 20.sp,
+                                                color = Color(0xFF171717)
+                                            )
+                                        }
                                     }
-                                }
                                 }
                                 if (twoColumns && row.size == 1) Spacer(Modifier.weight(1f))
                             }
                             Spacer(Modifier.height(4.dp))
                         }
+                        TextButtonAdminPlaceholder()
                     }
-                    TextButtonAdminPlaceholder()
                 }
                 Spacer(Modifier.height(8.dp))
                 val emergencyDescription = stringResource(R.string.emergency_preview_accessibility)
