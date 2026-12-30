@@ -61,12 +61,10 @@ gh api -X POST "repos/{owner}/{repo}/statuses/$(git rev-parse HEAD)" \
 QA localmente revisa somente diff, código e aceite da task. Não executa gates ou
 interage com dispositivos. GitHub Actions mantém os checks automatizados e a
 matriz Android API 31/35. O cenário `.maestro/preview-home.yaml` permanece
-versionado; o workflow atual, porém, bloqueia Maestro por falta de prova
-verificável de opt-out integral de telemetria. Não remover esse bloqueio nem
-afirmar que Maestro executou: a exigência de fazê-lo em CI conflita com a
-segurança ainda não comprovada e requer decisão do PM.
+versionado e Maestro roda somente no CI com versão fixada e o opt-out de
+analytics documentado pelo fornecedor, validado no JAR da release.
 
 - QA revisa localmente escopo, código e aceite; não executa `git diff --check` como gate nem qualquer comando de validação.
 - GitHub Actions executa compilação Kotlin/AndroidTest, unitários, lint, assemble e instrumentados em AVDs isolados API 31 e API 35. Falhas/ausências são bloqueantes.
-- Maestro permanece bloqueado no workflow atual até haver prova de opt-out integral de telemetria aprovada. A solicitação de execução CI em ambas as APIs permanece pendente; não enfraquecer o bloqueio nem desativar CI.
+- Maestro 2.14.0 executa no CI API 31/35 após validação de SHA-256 e inspeção estática da proteção `MAESTRO_CLI_NO_ANALYTICS`; nenhum ensaio local.
 - A política integrada de duas rodadas locais ainda conflita com esta mudança. Não registrar PASS/status de aceite nem executar a skill de integração enquanto o PM não resolver a transição.

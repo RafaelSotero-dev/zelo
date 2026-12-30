@@ -174,15 +174,30 @@ jobs:
             exit 1
           fi
       - id: maestro-install
-        name: Bloquear Maestro até prova integral de opt-out
+        name: Baixar Maestro 2.14.0 fixado e validar SHA/opt-out
+        env:
+          MAESTRO_CLI_NO_ANALYTICS: 'true'
+          MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
+          MAESTRO_DISABLE_UPDATE_CHECK: 'true'
         run: |
-          echo "::error::Maestro permanece desabilitado: não há prova integral verificável de opt-out de telemetria."
-          exit 1
+          set -euo pipefail
+          url=https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip
+          curl --fail --location --retry 3 "$url" -o "$RUNNER_TEMP/maestro.zip"
+          echo '8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  '"$RUNNER_TEMP/maestro.zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/maestro"
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro"
+          test -x "$RUNNER_TEMP/maestro/bin/maestro"
+          scripts/verify-maestro-analytics.sh "$RUNNER_TEMP/maestro/lib/maestro-cli-2.14.0.jar"
+          "$RUNNER_TEMP/maestro/bin/maestro" --version
       - id: android
-        name: Executar testes instrumentados; smoke Maestro permanece bloqueado
+        name: Executar testes instrumentados e smoke Maestro
         if: ${{ always() && steps.assemble.outcome == 'success' }}
         env:
           ANDROID_CMDLINE_TOOLS: latest
+          MAESTRO_CLI_NO_ANALYTICS: 'true'
+          MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
+          MAESTRO_DISABLE_UPDATE_CHECK: 'true'
+          MAESTRO_BIN: ${{ runner.temp }}/maestro/bin/maestro
           ZELO_RUN_ROOT: ${{ runner.temp }}/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: scripts/run-android-tests.sh "${{ matrix.api-level }}" --stacktrace
       - name: Criar evidência mínima sanitizada

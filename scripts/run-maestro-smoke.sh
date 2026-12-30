@@ -21,7 +21,10 @@ if ! "$adb" -s "$serial" install -r "$apk" >"$logs/install.log" 2>&1; then
   echo "$status"
   exit 1
 fi
-if ! ANDROID_SERIAL="$serial" "$maestro" test \
+if ! MAESTRO_CLI_NO_ANALYTICS=true \
+  MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true \
+  MAESTRO_DISABLE_UPDATE_CHECK=true \
+  ANDROID_SERIAL="$serial" "$maestro" test \
   --test-output-dir "$logs/test-output" --debug-output "$logs/debug" \
   --format junit --output "$logs/maestro-report.xml" "$flow" \
   >"$logs/maestro-cli.log" 2>&1; then

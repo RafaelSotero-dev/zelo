@@ -142,23 +142,28 @@ Os gates Android existentes executam em CI em AVDs API 31 e 35; os testes
 instrumentados permanecem obrigatórios. O cenário `.maestro/preview-home.yaml`
 é uma especificação inicial da Home preview, não substitui testes instrumentados.
 
-Em `cli-2.14.0`, a inspeção anterior de bytecode com `javap` observou a leitura
-de `MAESTRO_CLI_NO_ANALYTICS` e um desvio de dispatch. Isso é evidência parcial,
-não comprova desativação integral de toda telemetria, inclusive em `--version`.
-Por isso o workflow atual **não baixa nem executa Maestro**, nem mesmo
-`--version`: o step `maestro-install` falha explicitamente com motivo fixo,
-instrumentados podem prosseguir sem Maestro, e o resumo final permanece
-BLOCKED. Nenhuma variável de opt-out é tratada como prova suficiente. Só
-reconsiderar após prova verificável/decisão documentada que cubra todos os
-caminhos de telemetria; jamais ativar telemetria.
+O workflow baixa exclusivamente Maestro `cli-2.14.0` e valida o SHA-256 do ZIP
+antes de extrair. O fornecedor documenta `MAESTRO_CLI_NO_ANALYTICS` como
+desativação da coleta de analytics e mostra seu uso antes de executar comandos:
+[referência oficial de variáveis](https://docs.maestro.dev/maestro-cli/environment-variables.md).
+O release oficial é a tag `cli-2.14.0`, commit
+[`7c7f4bc`](https://github.com/mobile-dev-inc/Maestro/releases/tag/cli-2.14.0).
+`scripts/verify-maestro-analytics.sh` inspeciona o bytecode do JAR já baixado:
+o getter lê a variável, e o predicado do dispatcher rejeita evento quando ela
+está presente, inclusive se o estado salvo estiver habilitado. O job passa
+`MAESTRO_CLI_NO_ANALYTICS=true` tanto a `--version` quanto ao smoke; também
+desabilita a notificação de AI e a checagem de update. Esta evidência confirma o
+opt-out suportado e o gate do dispatcher nessa versão, sem alegar ausência
+absoluta de todo tráfego de rede. Maestro roda somente em GitHub Actions nos
+jobs API 31/35; nunca localmente.
 
 `scripts/run-maestro-smoke.sh` também tem guarda operacional que exige
 `GITHUB_ACTIONS=true` antes de qualquer instalação/execução, para falhar fechado
 fora do CI esperado. Essa variável não é uma fronteira de segurança: qualquer
-processo local pode defini-la manualmente. Ela previne execução acidental, não
-substitui o bloqueio de política acima, isolamento nem aprovação. O teste usa
-stubs e comprova que, sem a variável, o helper falha antes de chamar ADB/Maestro;
-Maestro não é executado localmente.
+processo local pode defini-la manualmente. Ela previne execução acidental, mas
+não é controle de segurança nem substitui a política de executar o fluxo apenas
+no GitHub Actions. O teste usa stubs e comprova que, sem a variável, o helper
+falha antes de chamar ADB/Maestro; o teste do helper não executa Maestro.
 
 O MCP local `mobile-next` e sua árvore Node foram removidos: não são necessários
 ao CI Android, não substituem os testes instrumentados e não fazem parte do
@@ -176,8 +181,8 @@ estados de etapa não executada. Também testa falha na criação do arquivo de
 evidência e executa `publish-ci-evidence.sh` ponta a ponta: resumo válido
 BLOCKED é preservado como artifact sanitizado e retorna falha; erro real de
 geração remove artifact parcial e também falha; sucesso publica resumo sem
-BLOCKED. Confirma ainda que nomes/mensagens sintéticos não vazam. Nenhum
-executa Maestro.
+BLOCKED. Confirma ainda que nomes/mensagens sintéticos não vazam. Esses scripts
+de verificação não executam Maestro.
 
 Documentação upstream consultada: [Maestro test reports and
 artifacts](https://docs.maestro.dev/maestro-flows/workspace-management/test-reports-and-artifacts)

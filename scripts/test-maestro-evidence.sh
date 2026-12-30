@@ -24,9 +24,13 @@ for id in compile unit lint assemble maestro-install android; do
   grep -Fq "id: $id" .github/workflows/ci.yml
 done
 grep -Fq 'scripts/publish-ci-evidence.sh' .github/workflows/ci.yml
-grep -Fq 'Maestro permanece desabilitado' .github/workflows/ci.yml
-! grep -Fq 'maestro/bin/maestro' .github/workflows/ci.yml
-! grep -Fq 'MAESTRO_CLI_NO_ANALYTICS' .github/workflows/ci.yml
+grep -Fq 'https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip' .github/workflows/ci.yml
+grep -Fq '8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500' .github/workflows/ci.yml
+grep -Fq 'MAESTRO_CLI_NO_ANALYTICS: ' .github/workflows/ci.yml
+grep -Fq 'MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: ' .github/workflows/ci.yml
+grep -Fq 'MAESTRO_DISABLE_UPDATE_CHECK: ' .github/workflows/ci.yml
+grep -Fq 'maestro/bin/maestro' .github/workflows/ci.yml
+grep -Fq 'scripts/verify-maestro-analytics.sh "$RUNNER_TEMP/maestro/lib/maestro-cli-2.14.0.jar"' .github/workflows/ci.yml
 grep -Fq '>"$logs/maestro-cli.log" 2>&1' scripts/run-maestro-smoke.sh
 if grep -Fq 'cat "$root/gradle.log"' scripts/run-android-tests.sh; then
   echo "raw Gradle output must not be printed" >&2
