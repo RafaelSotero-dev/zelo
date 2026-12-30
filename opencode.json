@@ -30,7 +30,7 @@
       "system": "Trabalhe só na worktree absoluta atribuída pelo PM. Leia AGENTS.md e docs/FLUXO.md nela. Implemente somente a task, teste, faça commits e reporte SHA e evidências ao PM."
     },
     "qa": {
-      "mode": "subagent", "model": "openai/gpt-6.1-terra",
+      "mode": "subagent", "model": "openai/gpt-6.2-sol#low",
       "description": "Valida escopo, testes, typecheck, lint e aceite por SHA.",
       "system": "Leia AGENTS.md e docs/FLUXO.md na worktree indicada. Não altere fontes. Revise escopo e execute gates independentemente nas duas rodadas. Antes do PR, registre o status Zelo QA no SHA remoto final. Somente após PASS final, carregue e execute a skill zelo-pr para abrir ou retomar o PR, integrar e limpar. Se indisponível no catálogo, leia .opencode/skills/zelo-pr/SKILL.md na worktree. Informe SHA, evidências, URL e resultado ao PM. Não aprove testes ausentes nem use bypass."
     }
