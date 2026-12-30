@@ -46,8 +46,11 @@ publica `Zelo QA=success` no novo SHA. CI confirma que o PR voltou a verde nos
 quatro contextos, sem conflitos ou pendências, antes de qualquer merge. Não
 deixar a task em estado vermelho ou com QA desatualizado.
 
-Os relatórios de lint, testes unitários e instrumentados são publicados como
-artefatos separados por API, inclusive quando algum gate falha.
+O job Android publica somente um arquivo de evidência com API e resultados
+enumerados de instalação/execução. Nenhum log de runner, Gradle, emulador,
+ADB ou Maestro nem relatório bruto é anexado como artifact. Os erros mostram
+apenas a etapa que falhou; o diagnóstico detalhado fica restrito ao runner
+efêmero durante a execução.
 
 ## Prova Z007 de morte de processo/reboot (exceção Z019)
 
@@ -110,10 +113,10 @@ emulador é par na faixa suportada 5554–5680, com ADB do emulador na seguinte.
 Cada invocação cria raiz exclusiva `ZELO_RUN_ROOT` (ou `$TMPDIR/zelo-*`),
 com arquivo OWNER e permissões privadas; AVD fica sob essa raiz. EXIT/INT/TERM
 termina apenas grupos próprios, tenta TERM e depois KILL com espera limitada,
-e remove AVD apenas após validar posse. Logs Gradle, emulator, ADB e avdmanager
-permanecem acessíveis no caminho `run=... artifacts=...` impresso pelo executor;
-workflow os inclui no artifact `android-reports-api-*`. Exit code de teste/sinal
-é preservado; se o teste passou, falha de cleanup vira erro. SIGKILL/queda não
+e remove AVD apenas após validar posse. Logs Gradle, emulator, ADB, avdmanager,
+instalação e Maestro permanecem somente na raiz privada do runner durante o
+job e não são publicados. Exit code de teste/sinal é preservado; se o teste
+passou, falha de cleanup vira erro. SIGKILL/queda não
 executam traps: após confirmar que os processos da execução terminaram, confira
 o arquivo OWNER e remova somente `$root/avd`; preserve logs e relatórios. Não
 apague SDK/cache, AVD externo ou dispositivos. Rodar um AVD de cada vez por
@@ -133,16 +136,38 @@ O workflow baixa a release oficial `cli-2.14.0` do repositório
 `mobile-dev-inc/Maestro` e valida SHA-256
 `8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500` antes de
 extrair. Executa o cenário somente no AVD isolado já criado pelo runner de
-testes, depois dos instrumentados, e guarda a saída sanitizada no diretório de
-artefatos do job. O instalador não usa `latest` nem `curl | bash`.
+testes, depois dos instrumentados. A CLI é invocada com
+`MAESTRO_CLI_NO_ANALYTICS=1`; o workflow confere que essa chave existe no
+`Analytics.class` da release baixada antes de executar `--version`. A execução
+de teste captura output localmente e não o publica. O instalador não usa
+`latest` nem `curl | bash`.
 
-O OpenCode configura `mcp.servers.mobile-next` como servidor local e inicia
-`@mobilenext/mobile-mcp@1.0.25` (versão publicada exata; npm publica
-`sha512-/qLdxapTDDpuQ9em4xrdkXGyAXlSHd1B9dvfKqtgQ5FcsBMxryzUFhqCXwCblW2Hdw/lSBqJM5LOSty2WBhj8g==`).
-`MOBILEMCP_DISABLE_TELEMETRY=1` é a variável documentada pelo pacote. O MCP
-usa ADB e pode enxergar qualquer dispositivo conectado ao ADB; portanto o
-usuário deve desconectar aparelhos pessoais e confirmar que só há AVD
-descartável antes de interagir. A configuração não é uma sandbox de segurança.
+Antes de abrir OpenCode na worktree, executar `npm ci --ignore-scripts
+--no-audit --no-fund`. O OpenCode configura `mcp.servers.mobile-next` como
+servidor local instalado a partir de `package-lock.json`, com a árvore transitiva e
+integrities versionadas, mas o mantém desabilitado até provar isolamento ADB
+privado. A versão direta é `@mobilenext/mobile-mcp@1.0.25`;
+o npm publica
+`sha512-/qLdxapTDDpuQ9em4xrdkXGyAXlSHd1B9dvfKqtgQ5FcsBMxryzUFhqCXwCblW2Hdw/lSBqJM5LOSty2WBhj8g==`.
+Inspecionei o código empacotado dessa versão: `server.js` retorna de
+`posthog()` quando `MOBILEMCP_DISABLE_TELEMETRY` é truthy; a config passa `"1"`.
+O gate `scripts/test-mobilemcp-config.sh` verifica versão/config e esse guard.
+O MCP usa ADB, pode enxergar qualquer dispositivo no servidor ao qual conecta,
+e a configuração não é sandbox. O isolamento real do MCP permanece BLOCKED:
+porta/socket privados não limitam descoberta de dispositivos e `--one-device`
+do ADB é documentado para USB, não prova isolamento de emuladores. Desbloquear
+somente com um boundary descartável sem passthrough de `/dev/bus/usb` (por
+exemplo, VM/container isolado), em que o mesmo boundary inicia um AVD efêmero,
+seu ADB privado e o processo MCP, sem socket ADB do host montado. Verificar que
+o ADB no boundary lista apenas esse AVD API e que MCP retorna/interage com o
+mesmo serial. Sem tal ambiente, manter MCP desabilitado; não usar o servidor
+ADB compartilhado.
+
+O cenário é somente smoke de layout: abre a Home preview, confirma título,
+faz swipe seguro e confirma emergência. Os controles de destino e emergência
+estão desabilitados nesta preview; portanto não prova navegação/ações funcionais.
+`scripts/test-maestro-evidence.sh` valida estaticamente o fluxo e a allowlist
+de evidência, incluindo entradas negativas, sem executar Maestro.
 
 Fluxo obrigatório permanece: compilar Kotlin e AndroidTest, unit tests, lint,
 assembleDebug e connectedDebugAndroidTest nas APIs aplicáveis. Falha/ausência

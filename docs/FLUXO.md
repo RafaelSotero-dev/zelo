@@ -57,15 +57,15 @@ gh api -X POST "repos/{owner}/{repo}/statuses/$(git rev-parse HEAD)" \
 
 ### Automação de UI Z025
 
-O MCP local `mobile-next` usa versão npm exata `1.0.25` e a variável
-documentada `MOBILEMCP_DISABLE_TELEMETRY=1`. Ele usa ADB e não isola alvos:
-antes de interagir, confirmar que nenhum aparelho pessoal está conectado e
-que o único alvo é um AVD descartável. O cenário versionado
+O MCP local `mobile-next` usa lockfile npm, versão direta `1.0.25` e a variável
+documentada `MOBILEMCP_DISABLE_TELEMETRY=1`; permanece desabilitado até provar
+isolamento ADB privado. Ele usa ADB e não isola alvos. O cenário versionado
 `.maestro/preview-home.yaml` cobre
 somente a Home preview existente, sem substituir testes instrumentados.
 Maestro roda exclusivamente no GitHub Actions, nunca localmente. CI valida a
 release oficial Maestro `cli-2.14.0` por SHA-256 e executa no mesmo AVD
-descartável API 31/35 após os testes instrumentados, publicando os relatórios.
+descartável API 31/35 após os testes instrumentados. CI publica somente status
+enumerado por API, nunca logs ou relatórios brutos.
 Tool connection não substitui a interação/avaliação local em AVD pelo QA.
 
 - Sempre: `git diff --check origin/main...HEAD`, escopo, aceite, segredos e status limpo. Z000 sem remoto usa `main` local, valida JSON, modelos, links, sintaxe shell e cenários positivos/negativos dos hooks. Registrar pendência de revalidação remota.

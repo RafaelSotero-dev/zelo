@@ -1,0 +1,8 @@
+{
+  "name": "zelo-ui-test-tools",
+  "private": true,
+  "version": "1.0.0",
+  "devDependencies": {
+    "@mobilenext/mobile-mcp": "1.0.25"
+  }
+}

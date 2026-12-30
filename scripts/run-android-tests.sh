@@ -116,7 +116,6 @@ setsid "$gradle" --no-daemon -Pkotlin.compiler.execution.strategy=in-process "$@
 gradle_pid=$!
 wait "$gradle_pid"; rc=$?
 # Retain its PGID: descendants can outlive the Gradle leader.
-cat "$root/gradle.log"
 if [[ -d app/build/outputs/androidTest-results ]]; then
   cp -a app/build/outputs/androidTest-results "$root/" || {
     echo "could not preserve instrumented XML reports in $root" >&2
@@ -129,8 +128,14 @@ if (( rc == 0 )) && [[ -n "${MAESTRO_BIN:-}" ]]; then
     echo "Maestro binary or debug APK missing" >&2
     exit 1
   }
-  "$adb" -s "$serial" install -r "$apk" || exit 1
-  ANDROID_SERIAL="$serial" "$MAESTRO_BIN" test --format junit \
-    --output "$root/maestro" .maestro/preview-home.yaml || exit $?
+  "$adb" -s "$serial" install -r "$apk" >"$root/install.log" 2>&1 || {
+    echo "debug APK install failed; raw output withheld" >&2
+    exit 1
+  }
+  if ! ANDROID_SERIAL="$serial" "$MAESTRO_BIN" test --format junit \
+    --output "$root/maestro" .maestro/preview-home.yaml >"$root/maestro-cli.log" 2>&1; then
+    echo "Maestro preview smoke failed; raw output withheld" >&2
+    exit 1
+  fi
 fi
 exit "$rc"

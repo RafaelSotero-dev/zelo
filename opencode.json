@@ -6,8 +6,8 @@
     "servers": {
       "mobile-next": {
         "type": "local",
-        "command": ["npx", "--yes", "@mobilenext/mobile-mcp@1.0.25"],
-        "disabled": false,
+        "command": ["./node_modules/.bin/mcp-server-mobile"],
+        "disabled": true,
         "environment": {
           "MOBILEMCP_DISABLE_TELEMETRY": "1",
           "ANDROID_HOME": "{env:ANDROID_HOME}",

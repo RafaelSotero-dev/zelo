@@ -32,6 +32,11 @@ jobs:
           sh -n scripts/install-hooks.sh
           bash -n scripts/run-android-tests.sh scripts/test-run-android-tests.sh
           scripts/test-run-android-tests.sh
+          bash -n scripts/write-ci-evidence.sh scripts/test-maestro-evidence.sh
+          scripts/test-maestro-evidence.sh
+          bash -n scripts/test-mobilemcp-config.sh
+          npm ci --ignore-scripts --no-audit --no-fund
+          scripts/test-mobilemcp-config.sh
           bash -n scripts/validate-z007-proof.sh scripts/test-validate-z007-proof.sh
           scripts/test-validate-z007-proof.sh
           bash -n scripts/test-z007-workflow-trust.sh
@@ -139,8 +144,13 @@ jobs:
           fi
           "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
       - name: Executar gates Android
-        run: ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-      - name: Baixar Maestro oficial fixado e validar SHA-256
+        run: |
+          if ! ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug >"$RUNNER_TEMP/android-gates.log" 2>&1; then
+            echo "::error::Android gates failed; raw Gradle output is not published."
+            exit 1
+          fi
+      - id: maestro-install
+        name: Baixar Maestro oficial fixado e validar SHA-256
         env:
           MAESTRO_CLI_NO_ANALYTICS: '1'
           MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
@@ -152,8 +162,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/maestro"
           unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro"
           test -x "$RUNNER_TEMP/maestro/bin/maestro"
+          unzip -p "$RUNNER_TEMP/maestro/lib/maestro-cli-2.14.0.jar" maestro/cli/analytics/Analytics.class | strings | grep -F 'MAESTRO_CLI_NO_ANALYTICS' >/dev/null
           "$RUNNER_TEMP/maestro/bin/maestro" --version
-      - name: Executar testes instrumentados e Maestro no AVD isolado
+      - id: android
+        name: Executar testes instrumentados e Maestro no AVD isolado
         env:
           ANDROID_CMDLINE_TOOLS: latest
           MAESTRO_CLI_NO_ANALYTICS: '1'
@@ -161,14 +173,16 @@ jobs:
           ZELO_RUN_ROOT: ${{ runner.temp }}/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}
           MAESTRO_BIN: ${{ runner.temp }}/maestro/bin/maestro
         run: scripts/run-android-tests.sh "${{ matrix.api-level }}" --stacktrace
-      - name: Publicar relatórios
+      - name: Criar evidência mínima sanitizada
+        if: always()
+        env:
+          INSTALL_OUTCOME: ${{ steps.maestro-install.outcome }}
+          ANDROID_OUTCOME: ${{ steps.android.outcome }}
+        run: scripts/write-ci-evidence.sh "${{ matrix.api-level }}" "$INSTALL_OUTCOME" "$ANDROID_OUTCOME" > "$RUNNER_TEMP/zelo-evidence-api-${{ matrix.api-level }}.txt"
+      - name: Publicar somente evidência mínima
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: android-reports-api-${{ matrix.api-level }}
-          if-no-files-found: warn
-          path: |
-            app/build/reports/**
-            app/build/outputs/androidTest-results/**
-            app/build/test-results/**
-            ${{ runner.temp }}/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}/
+          name: zelo-evidence-api-${{ matrix.api-level }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/zelo-evidence-api-${{ matrix.api-level }}.txt

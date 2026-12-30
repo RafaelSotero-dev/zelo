@@ -2,3 +2,4 @@
 .gradle/
 /.worktrees/
 app/build/
+node_modules/
