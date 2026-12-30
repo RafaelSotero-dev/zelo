@@ -123,4 +123,14 @@ if [[ -d app/build/outputs/androidTest-results ]]; then
     (( rc != 0 )) || rc=1
   }
 fi
+if (( rc == 0 )) && [[ -n "${MAESTRO_BIN:-}" ]]; then
+  apk="app/build/outputs/apk/debug/app-debug.apk"
+  [[ -x "$MAESTRO_BIN" && -s "$apk" ]] || {
+    echo "Maestro binary or debug APK missing" >&2
+    exit 1
+  }
+  "$adb" -s "$serial" install -r "$apk" || exit 1
+  ANDROID_SERIAL="$serial" "$MAESTRO_BIN" test --format junit \
+    --output "$root/maestro" .maestro/preview-home.yaml || exit $?
+fi
 exit "$rc"

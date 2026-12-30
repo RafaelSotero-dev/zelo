@@ -6,11 +6,13 @@
     "servers": {
       "mobile-next": {
         "type": "local",
-        "command": ["npx", "--yes", "@mobilenext/mobile-mcp@0.0.28"],
-        "disabled": true,
+        "command": ["npx", "--yes", "@mobilenext/mobile-mcp@1.0.25"],
+        "disabled": false,
         "environment": {
-          "DO_NOT_TRACK": "1",
-          "MOBILE_MCP_TELEMETRY": "0"
+          "MOBILEMCP_DISABLE_TELEMETRY": "1",
+          "ANDROID_HOME": "{env:ANDROID_HOME}",
+          "ANDROID_SDK_ROOT": "{env:ANDROID_SDK_ROOT}",
+          "PATH": "{env:PATH}"
         }
       }
     }

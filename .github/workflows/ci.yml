@@ -140,10 +140,26 @@ jobs:
           "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
       - name: Executar gates Android
         run: ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-      - name: Executar testes no emulador API ${{ matrix.api-level }}
+      - name: Baixar Maestro oficial fixado e validar SHA-256
+        env:
+          MAESTRO_CLI_NO_ANALYTICS: '1'
+          MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
+        run: |
+          set -euo pipefail
+          url=https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip
+          curl --fail --location --retry 3 "$url" -o "$RUNNER_TEMP/maestro.zip"
+          echo '8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  '"$RUNNER_TEMP/maestro.zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/maestro"
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro"
+          test -x "$RUNNER_TEMP/maestro/bin/maestro"
+          "$RUNNER_TEMP/maestro/bin/maestro" --version
+      - name: Executar testes instrumentados e Maestro no AVD isolado
         env:
           ANDROID_CMDLINE_TOOLS: latest
+          MAESTRO_CLI_NO_ANALYTICS: '1'
+          MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
           ZELO_RUN_ROOT: ${{ runner.temp }}/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}
+          MAESTRO_BIN: ${{ runner.temp }}/maestro/bin/maestro
         run: scripts/run-android-tests.sh "${{ matrix.api-level }}" --stacktrace
       - name: Publicar relatórios
         if: always()

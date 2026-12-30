@@ -129,18 +129,20 @@ Os gates Android existentes executam em CI em AVDs API 31 e 35; os testes
 instrumentados permanecem obrigatórios. O cenário `.maestro/preview-home.yaml`
 é uma especificação inicial da Home preview, não substitui testes instrumentados.
 
-**Bloqueio Z025:** Maestro ainda não é executado pelo workflow. A instalação
-oficial disponível (`get.maestro.mobile.dev`) é um bootstrap remoto sem versão
-imobilizada nem checksum verificado nesta task; executá-lo no CI contrariaria
-o requisito de supply chain. Antes de habilitar o passo, fixe release/artefato
-por versão e checksum confiáveis, confirme compatibilidade com runner/Android,
-e publique relatório JUnit sanitizado. Até isso ocorrer, evidência Maestro é
-BLOCKED, não PASS. Não executar Maestro localmente.
+O workflow baixa a release oficial `cli-2.14.0` do repositório
+`mobile-dev-inc/Maestro` e valida SHA-256
+`8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500` antes de
+extrair. Executa o cenário somente no AVD isolado já criado pelo runner de
+testes, depois dos instrumentados, e guarda a saída sanitizada no diretório de
+artefatos do job. O instalador não usa `latest` nem `curl | bash`.
 
-O MCP `mobile-next` está configurado desabilitado por padrão para evitar
-conexão acidental; sua disponibilidade e telemetria devem ser verificadas pelo
-QA após habilitação explícita em ambiente com AVD descartável. Não usar aparelho
-pessoal nem fornecer PIN, dados pessoais ou segredos ao servidor.
+O OpenCode configura `mcp.servers.mobile-next` como servidor local e inicia
+`@mobilenext/mobile-mcp@1.0.25` (versão publicada exata; npm publica
+`sha512-/qLdxapTDDpuQ9em4xrdkXGyAXlSHd1B9dvfKqtgQ5FcsBMxryzUFhqCXwCblW2Hdw/lSBqJM5LOSty2WBhj8g==`).
+`MOBILEMCP_DISABLE_TELEMETRY=1` é a variável documentada pelo pacote. O MCP
+usa ADB e pode enxergar qualquer dispositivo conectado ao ADB; portanto o
+usuário deve desconectar aparelhos pessoais e confirmar que só há AVD
+descartável antes de interagir. A configuração não é uma sandbox de segurança.
 
 Fluxo obrigatório permanece: compilar Kotlin e AndroidTest, unit tests, lint,
 assembleDebug e connectedDebugAndroidTest nas APIs aplicáveis. Falha/ausência
