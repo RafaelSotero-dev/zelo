@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
+  echo "blocked: Maestro smoke is restricted to GitHub Actions" >&2
+  exit 1
+fi
 if [[ $# != 6 ]]; then
   echo "usage: $0 <adb> <serial> <apk> <maestro-bin> <flow> <private-log-dir>" >&2
   exit 2

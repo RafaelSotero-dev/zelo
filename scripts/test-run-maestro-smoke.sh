@@ -22,7 +22,7 @@ chmod +x "$tmp/bin/"*
 run_case() {
   local name=$1 expected=$2 maestro=$3 apk_path=$4 install_fail=$5 maestro_fail=$6
   local stdout="$tmp/$name.stdout" stderr="$tmp/$name.stderr" rc=0
-  MOCK_INSTALL_FAIL="$install_fail" MOCK_MAESTRO_FAIL="$maestro_fail" \
+  GITHUB_ACTIONS=true MOCK_INSTALL_FAIL="$install_fail" MOCK_MAESTRO_FAIL="$maestro_fail" \
     scripts/run-maestro-smoke.sh "$tmp/bin/adb" test-serial "$apk_path" "$maestro" "$flow" "$tmp/$name-logs" >"$stdout" 2>"$stderr" || rc=$?
   if [[ "$expected" == success ]]; then
     [[ $rc == 0 && "$(cat "$stdout")" == success ]]
@@ -43,4 +43,11 @@ run_case missing-apk preflight-failure "$tmp/bin/maestro" "$tmp/missing.apk" 0 0
 run_case install-fail install-failure "$tmp/bin/maestro" "$apk" 1 0
 run_case maestro-fail maestro-failure "$tmp/bin/maestro" "$apk" 0 1
 run_case success success "$tmp/bin/maestro" "$apk" 0 0
+guard_stdout="$tmp/guard.stdout"; guard_stderr="$tmp/guard.stderr"; guard_rc=0
+env -u GITHUB_ACTIONS scripts/run-maestro-smoke.sh \
+  "$tmp/bin/adb" test-serial "$apk" "$tmp/bin/maestro" "$flow" "$tmp/guard-logs" \
+  >"$guard_stdout" 2>"$guard_stderr" || guard_rc=$?
+[[ $guard_rc != 0 && ! -s "$guard_stdout" ]]
+grep -Fxq 'blocked: Maestro smoke is restricted to GitHub Actions' "$guard_stderr"
+[[ ! -e "$tmp/guard-logs/install.log" ]]
 echo "PASS: Maestro preflight/install/exec/success stubs; no raw output reached stdout, stderr or report"

@@ -143,9 +143,21 @@ testes, depois dos instrumentados. A CLI é invocada com
 `MAESTRO_CLI_NO_ANALYTICS=1`; antes de executar a CLI, o workflow usa `javap`
 no bytecode da release verificada e confirma que
 `getAnalyticsDisabledWithEnvVar()` lê a variável e
-`eventDispatcher$lambda$2` impede dispatch quando presente. A execução de teste captura
-output e artifacts localmente e não os publica. O instalador não usa
-`latest` nem `curl | bash`.
+`eventDispatcher$lambda$2` impede dispatch quando presente. Isso é evidência
+parcial do caminho de dispatch inspecionado, não comprova desativação integral
+de toda telemetria em toda execução. O bloqueio não é removido: qualquer
+incerteza sobre opt-out integral mantém o smoke Maestro BLOCKED; não alegar
+garantia completa de ausência de telemetria. A execução captura output e
+artifacts localmente e não os publica. O instalador não usa `latest` nem
+`curl | bash`.
+
+`scripts/run-maestro-smoke.sh` tem guarda operacional que exige
+`GITHUB_ACTIONS=true` antes de qualquer instalação/execução, para falhar fechado
+fora do CI esperado. Essa variável não é uma fronteira de segurança: qualquer
+processo local pode defini-la manualmente. Ela previne execução acidental, não
+substitui isolamento nem aprovação. O teste usa stubs e comprova que, sem a
+variável, o helper falha antes de chamar ADB/Maestro; Maestro não é executado
+localmente.
 
 Antes de abrir OpenCode na worktree, executar `npm ci --ignore-scripts
 --no-audit --no-fund`. O OpenCode configura `mcp.servers.mobile-next` como
@@ -185,9 +197,26 @@ O cenário é somente smoke de layout: abre a Home preview, confirma título,
 faz swipe seguro e confirma emergência. Os controles de destino e emergência
 estão desabilitados nesta preview; portanto não prova navegação/ações funcionais.
 `scripts/test-maestro-evidence.sh` valida estaticamente o fluxo e a allowlist
-de artifacts; `scripts/test-ci-evidence.py` exercita relatórios ausentes, zero,
-falhas e skips, verificando que nomes de testes XML não vazam. Nenhum executa
-Maestro.
+de artifacts; `scripts/test-ci-evidence.py` exercita separadamente os reports
+instrumentados/Maestro: ausente, XML malformado, zero, falha e skip, além de
+estados de etapa não executada. Também testa falha na criação do arquivo de
+evidência e verifica que CI remove o resumo parcial em caso de falha, exige
+status de falha/ausência de artifact e confirma que nomes/mensagens sintéticos
+não vazam. Nenhum executa Maestro.
+
+Documentação upstream consultada: [Maestro test reports and
+artifacts](https://docs.maestro.dev/maestro-flows/workspace-management/test-reports-and-artifacts)
+diz que `--format junit --output <arquivo>` gera JUnit XML e que não fica em
+`--test-output-dir`/`--debug-output`; confirma o caminho explícito de Maestro
+configurado aqui, não seu XML efetivamente produzido. [Gradle JVM test
+reports](https://docs.gradle.org/current/userguide/java_testing.html#communicating_test_results_to_ci_servers_and_other_tools_via_xml_files)
+documenta JUnit XML por task sob `build/test-results/<task>`, mas não valida
+esta combinação Android Gradle Plugin/device instrumentado nem os globs
+específicos. O formato/caminhos reais dos XML JUnit do Maestro e Android
+continuam sem comprovação de execução. O parser aceita JUnit `testsuite` ou
+`testsuites` com atributos padrão, contrato sintético apenas. Verificar
+artifacts/caminhos efetivamente produzidos no PR CI real permanece pendente;
+reports ausentes/inesperados devem bloquear.
 
 Fluxo obrigatório permanece: compilar Kotlin e AndroidTest, unit tests, lint,
 assembleDebug e connectedDebugAndroidTest nas APIs aplicáveis. Falha/ausência

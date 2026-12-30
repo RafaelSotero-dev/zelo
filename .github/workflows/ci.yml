@@ -216,11 +216,21 @@ jobs:
           INSTALL_OUTCOME: ${{ steps.maestro-install.outcome }}
           ANDROID_OUTCOME: ${{ steps.android.outcome }}
         run: |
-          scripts/write-ci-evidence.py "${{ matrix.api-level }}" \
+          evidence="$RUNNER_TEMP/zelo-evidence-api-${{ matrix.api-level }}.txt"
+          if ! scripts/write-ci-evidence.py "${{ matrix.api-level }}" \
             "$RUNNER_TEMP/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}" \
             "$COMPILE_OUTCOME" "$UNIT_OUTCOME" "$LINT_OUTCOME" "$ASSEMBLE_OUTCOME" \
             "$INSTALL_OUTCOME" "$ANDROID_OUTCOME" \
-            > "$RUNNER_TEMP/zelo-evidence-api-${{ matrix.api-level }}.txt"
+            > "$evidence"; then
+            rm -f "$evidence"
+            echo "::error::Falha ao gerar resumo sanitizado"
+            exit 1
+          fi
+          if [[ ! -s "$evidence" ]]; then
+            rm -f "$evidence"
+            echo "::error::Resumo sanitizado vazio"
+            exit 1
+          fi
       - name: Publicar somente evidência mínima
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
