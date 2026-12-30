@@ -10,6 +10,8 @@
         "disabled": true,
         "environment": {
           "MOBILEMCP_DISABLE_TELEMETRY": "1",
+          "MOBILEWRIGHT_DISABLE_TELEMETRY": "1",
+          "DO_NOT_TRACK": "1",
           "ANDROID_HOME": "{env:ANDROID_HOME}",
           "ANDROID_SDK_ROOT": "{env:ANDROID_SDK_ROOT}",
           "PATH": "{env:PATH}"

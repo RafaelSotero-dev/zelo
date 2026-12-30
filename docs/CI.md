@@ -46,11 +46,14 @@ publica `Zelo QA=success` no novo SHA. CI confirma que o PR voltou a verde nos
 quatro contextos, sem conflitos ou pendências, antes de qualquer merge. Não
 deixar a task em estado vermelho ou com QA desatualizado.
 
-O job Android publica somente um arquivo de evidência com API e resultados
-enumerados de instalação/execução. Nenhum log de runner, Gradle, emulador,
-ADB ou Maestro nem relatório bruto é anexado como artifact. Os erros mostram
-apenas a etapa que falhou; o diagnóstico detalhado fica restrito ao runner
-efêmero durante a execução.
+O job Android publica somente um resumo sanitizado por API: resultados distintos
+de compilação, unitários, lint, assemble, instalação Maestro, executor Android,
+instrumentados e Maestro; JUnit fornece testes/falhas/skips e lint fornece
+erros/avisos. XML ausente/inválido, teste zero ou qualquer falha/skip reportado
+é marcado BLOCKED; os nomes, mensagens e dados XML não são copiados. Nenhum
+log de runner, Gradle, emulador, ADB ou Maestro nem relatório bruto é anexado
+como artifact. Erros de etapa são mensagens fixas; diagnósticos detalhados
+ficam apenas no runner efêmero.
 
 ## Prova Z007 de morte de processo/reboot (exceção Z019)
 
@@ -137,9 +140,11 @@ O workflow baixa a release oficial `cli-2.14.0` do repositório
 `8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500` antes de
 extrair. Executa o cenário somente no AVD isolado já criado pelo runner de
 testes, depois dos instrumentados. A CLI é invocada com
-`MAESTRO_CLI_NO_ANALYTICS=1`; o workflow confere que essa chave existe no
-`Analytics.class` da release baixada antes de executar `--version`. A execução
-de teste captura output localmente e não o publica. O instalador não usa
+`MAESTRO_CLI_NO_ANALYTICS=1`; antes de executar a CLI, o workflow usa `javap`
+no bytecode da release verificada e confirma que
+`getAnalyticsDisabledWithEnvVar()` lê a variável e
+`eventDispatcher$lambda$2` impede dispatch quando presente. A execução de teste captura
+output e artifacts localmente e não os publica. O instalador não usa
 `latest` nem `curl | bash`.
 
 Antes de abrir OpenCode na worktree, executar `npm ci --ignore-scripts
@@ -149,9 +154,22 @@ integrities versionadas, mas o mantém desabilitado até provar isolamento ADB
 privado. A versão direta é `@mobilenext/mobile-mcp@1.0.25`;
 o npm publica
 `sha512-/qLdxapTDDpuQ9em4xrdkXGyAXlSHd1B9dvfKqtgQ5FcsBMxryzUFhqCXwCblW2Hdw/lSBqJM5LOSty2WBhj8g==`.
-Inspecionei o código empacotado dessa versão: `server.js` retorna de
-`posthog()` quando `MOBILEMCP_DISABLE_TELEMETRY` é truthy; a config passa `"1"`.
-O gate `scripts/test-mobilemcp-config.sh` verifica versão/config e esse guard.
+Inspecionei o código lockfile-pinado: `server.js` retorna de `posthog()` quando
+`MOBILEMCP_DISABLE_TELEMETRY` é truthy; a config passa `"1"` e `DO_NOT_TRACK=1`.
+A dependência Node `mobilewright` também contém PostHog/Scarf: `telemetry.js`
+lê `MOBILEWRIGHT_DISABLE_TELEMETRY` e `scarf()` retorna quando desabilitada; a
+config passa `"1"`. `mobile-mcp` inicia mobilecli via `child_process` sem
+substituir `env`, que herda o ambiente do servidor. O gate
+`scripts/test-mobilemcp-config.sh` verifica versões/config e esses guards.
+O código-fonte público do tag mobilecli `1.0.32` (commit
+`b1b68e00b5fd2c8730855180a23b6d1d6c3174c5`) não contém referências a
+telemetry/PostHog/Scarf, mas não há aqui prova independente de reprodução do
+binário npm a partir desse source; não alegar garantia end-to-end para
+telemetria interna de binário.
+Node `22.15.0` e npm `10.9.2` estão fixados em `.nvmrc`, `package.json`,
+`package-lock.json` e CI (`setup-node` pinado); `engine-strict=true` e
+`scripts/check-node-toolchain.sh` falham em mismatch. Selecione Node com
+`nvm use` ou equivalente e execute o check antes de `npm ci`; CI faz o mesmo.
 O MCP usa ADB, pode enxergar qualquer dispositivo no servidor ao qual conecta,
 e a configuração não é sandbox. O isolamento real do MCP permanece BLOCKED:
 porta/socket privados não limitam descoberta de dispositivos e `--one-device`
@@ -167,7 +185,9 @@ O cenário é somente smoke de layout: abre a Home preview, confirma título,
 faz swipe seguro e confirma emergência. Os controles de destino e emergência
 estão desabilitados nesta preview; portanto não prova navegação/ações funcionais.
 `scripts/test-maestro-evidence.sh` valida estaticamente o fluxo e a allowlist
-de evidência, incluindo entradas negativas, sem executar Maestro.
+de artifacts; `scripts/test-ci-evidence.py` exercita relatórios ausentes, zero,
+falhas e skips, verificando que nomes de testes XML não vazam. Nenhum executa
+Maestro.
 
 Fluxo obrigatório permanece: compilar Kotlin e AndroidTest, unit tests, lint,
 assembleDebug e connectedDebugAndroidTest nas APIs aplicáveis. Falha/ausência

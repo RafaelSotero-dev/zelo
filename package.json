@@ -2,6 +2,11 @@
   "name": "zelo-ui-test-tools",
   "private": true,
   "version": "1.0.0",
+  "packageManager": "npm@10.9.2",
+  "engines": {
+    "node": "22.15.0",
+    "npm": "10.9.2"
+  },
   "devDependencies": {
     "@mobilenext/mobile-mcp": "1.0.25"
   }

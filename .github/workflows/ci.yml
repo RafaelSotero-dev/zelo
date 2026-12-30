@@ -17,6 +17,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.15.0
+          check-latest: false
       - name: Validar planejamento, agentes e hooks
         shell: bash
         run: |
@@ -32,9 +36,16 @@ jobs:
           sh -n scripts/install-hooks.sh
           bash -n scripts/run-android-tests.sh scripts/test-run-android-tests.sh
           scripts/test-run-android-tests.sh
-          bash -n scripts/write-ci-evidence.sh scripts/test-maestro-evidence.sh
+          bash -n scripts/run-maestro-smoke.sh scripts/test-run-maestro-smoke.sh scripts/check-node-toolchain.sh scripts/test-node-toolchain.sh
+          scripts/test-run-maestro-smoke.sh
+          PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" python3 -m py_compile scripts/write-ci-evidence.py scripts/test-ci-evidence.py
+          scripts/test-ci-evidence.py
+          bash -n scripts/test-maestro-evidence.sh scripts/check-node-toolchain.sh scripts/test-node-toolchain.sh
           scripts/test-maestro-evidence.sh
           bash -n scripts/test-mobilemcp-config.sh
+          bash -n scripts/verify-maestro-analytics.sh
+          scripts/check-node-toolchain.sh
+          scripts/test-node-toolchain.sh
           npm ci --ignore-scripts --no-audit --no-fund
           scripts/test-mobilemcp-config.sh
           bash -n scripts/validate-z007-proof.sh scripts/test-validate-z007-proof.sh
@@ -143,10 +154,32 @@ jobs:
             exit 1
           fi
           "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
-      - name: Executar gates Android
+      - id: compile
+        name: Compilar Kotlin e AndroidTest
         run: |
-          if ! ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug >"$RUNNER_TEMP/android-gates.log" 2>&1; then
-            echo "::error::Android gates failed; raw Gradle output is not published."
+          if ! ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin >"$RUNNER_TEMP/compile.log" 2>&1; then
+            echo "::error::Kotlin compilation failed; raw output withheld."
+            exit 1
+          fi
+      - id: unit
+        name: Testes unitários
+        run: |
+          if ! ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :app:testDebugUnitTest >"$RUNNER_TEMP/unit.log" 2>&1; then
+            echo "::error::Unit tests failed; raw output withheld."
+            exit 1
+          fi
+      - id: lint
+        name: Lint Android
+        run: |
+          if ! ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :app:lintDebug >"$RUNNER_TEMP/lint.log" 2>&1; then
+            echo "::error::Android lint failed; raw output withheld."
+            exit 1
+          fi
+      - id: assemble
+        name: Montar APK debug
+        run: |
+          if ! ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug >"$RUNNER_TEMP/assemble.log" 2>&1; then
+            echo "::error::Debug APK assembly failed; raw output withheld."
             exit 1
           fi
       - id: maestro-install
@@ -162,7 +195,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/maestro"
           unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro"
           test -x "$RUNNER_TEMP/maestro/bin/maestro"
-          unzip -p "$RUNNER_TEMP/maestro/lib/maestro-cli-2.14.0.jar" maestro/cli/analytics/Analytics.class | strings | grep -F 'MAESTRO_CLI_NO_ANALYTICS' >/dev/null
+          scripts/verify-maestro-analytics.sh "$RUNNER_TEMP/maestro/lib/maestro-cli-2.14.0.jar"
           "$RUNNER_TEMP/maestro/bin/maestro" --version
       - id: android
         name: Executar testes instrumentados e Maestro no AVD isolado
@@ -176,9 +209,18 @@ jobs:
       - name: Criar evidência mínima sanitizada
         if: always()
         env:
+          COMPILE_OUTCOME: ${{ steps.compile.outcome }}
+          UNIT_OUTCOME: ${{ steps.unit.outcome }}
+          LINT_OUTCOME: ${{ steps.lint.outcome }}
+          ASSEMBLE_OUTCOME: ${{ steps.assemble.outcome }}
           INSTALL_OUTCOME: ${{ steps.maestro-install.outcome }}
           ANDROID_OUTCOME: ${{ steps.android.outcome }}
-        run: scripts/write-ci-evidence.sh "${{ matrix.api-level }}" "$INSTALL_OUTCOME" "$ANDROID_OUTCOME" > "$RUNNER_TEMP/zelo-evidence-api-${{ matrix.api-level }}.txt"
+        run: |
+          scripts/write-ci-evidence.py "${{ matrix.api-level }}" \
+            "$RUNNER_TEMP/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}" \
+            "$COMPILE_OUTCOME" "$UNIT_OUTCOME" "$LINT_OUTCOME" "$ASSEMBLE_OUTCOME" \
+            "$INSTALL_OUTCOME" "$ANDROID_OUTCOME" \
+            > "$RUNNER_TEMP/zelo-evidence-api-${{ matrix.api-level }}.txt"
       - name: Publicar somente evidência mínima
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
