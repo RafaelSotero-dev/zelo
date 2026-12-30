@@ -64,16 +64,80 @@ Actions são pinadas por SHA, permissões são apenas contents:read,
 checkout não persiste credenciais, sem secrets ou runner self-hosted.
 
 Z019 valida-se nas duas rodadas e nos quatro checks normais, sem exigir execução
-do dispatch antes de merge. QA deve revisar estática e autorizar push de
-diagnóstico Z007; o dispatch remoto, após merge Z019, é requisito bloqueante
-de Z007. O harness local atual não tem contrato remoto aprovado: o workflow
-termina fail-closed com PENDING e não executa esse código. Z007 deverá fornecer
-pré-flight no guest que confirme AVD recém-criado e único, ausência de devices
-preexistentes e ADB privado antes de qualquer comando destrutivo, sem confiança
-em nome/variável de aprovação. Deve gerar somente resumo sanitizado (SHA, API,
-run, resultado/skip/timeout/cleanup), nunca logs brutos potencialmente sensíveis.
-QA revisa esse contrato e os resultados antes de declarar PASS. Até isso, Z007
-é BLOCKED; nenhum artifact de logs é enviado. Qualquer commit invalida prova.
+do dispatch antes de merge. QA pode revisar estática e autorizar push de
+diagnóstico Z007; isso não é PASS. O workflow trusted continua PENDING e não
+executa o harness nem qualquer alvo.
+
+O caminho mínimo de prova usa o AVD efêmero já criado por
+`scripts/run-android-tests.sh 31|35 --z007-process-restart`; não usa bwrap nem
+um segundo launcher. Esse modo é destinado somente ao workflow trusted revisado
+em runner GitHub-hosted. Variáveis de ambiente fazem um bloqueio contra execução
+local acidental, mas não provam o provedor: a fronteira confiável é o workflow
+revisado. O runner usa ADB privado/serial explícito, AVD recém-criado com wipe,
+e aborta se as portas ou a lista de devices forem ambíguas.
+
+`scripts/run-z007-proof-phases.sh` executa três seletores e falha se qualquer
+um não retornar exatamente um teste PASS: (1) grava marcador, lockout e
+BOOT_COUNT; (2) força stop somente nos pacotes Zelo do serial do job, confirma
+que ambos não têm processo e valida sessão ausente/lockout preservado antes do
+reboot; (3) reinicia o mesmo AVD e verifica BOOT_COUNT maior, sessão ausente,
+lockout e autenticação Keystore. Não há chamadas telefônicas. O resumo do
+harness escreve `z007-summary.txt` apenas no fim do cleanup. O resumo distingue
+`GITHUB_SHA` (SHA main do dispatch) de `Z007_TASK_SHA` (SHA publicado da task);
+não exige igualdade entre eles. Registra run/API, PASS/FAIL/SKIP e estado de
+cleanup; PASS só é emitido após todas as fases e limpeza concluídas.
+Boot do AVD tem deadline de 360 s; operações ADB de prova têm timeout padrão
+de 20 s, instrumentação 90 s, criação do AVD 90 s e build Gradle 600 s.
+Expiração resulta em FAIL/SKIP
+classificado, nunca evidência positiva. INT/TERM devem completar teardown e
+emitir resumo FAIL; SIGKILL não pode ser interceptado, então resumo ausente é
+rejeitado pelo validador. O mesmo vale para interrupção/falha antes do trap ou
+falha ao escrever o resumo. `stop_group` inspeciona processos com deadline
+limitado antes e depois de TERM/SIGKILL; grupo sobrevivente ou inspeção
+indisponível classifica cleanup como FAIL. Testes mockados simulam ambos os
+negativos e verificam teardown após escalada a SIGKILL; falha ao remover
+arquivos classifica `cleanup=FAIL`.
+
+O bootstrap cobre o helper com ADB mockado, incluindo ordem das fases, processo
+remanescente e fase falha. Isso não comprova reboot real nem elimina TOCTOU em
+checagens de identidade. O helper revalida device único, `ro.kernel.qemu` e nome
+do AVD antes de operações sensíveis; isso reduz erro de alvo, mas não elimina
+TOCTOU. Falhas de `ss`, `pidof`, force-stop, identidade, reboot sem avanço de
+`BOOT_COUNT` ou instrumentação devem falhar. A evidência preservável é somente
+`z007-summary.txt` sanitizado; não armazenar nem publicar saída bruta de
+ADB/instrumentação, PIN, logs Gradle/ADB/emulador/avdmanager ou relatórios
+anteriores. O teste de mocks verifica essa ausência. `pidof` com código 1 e
+saída vazia é tratado como “sem processo” somente após nova prova de identidade
+do AVD; saída de erro, outro código, desconexão ou identidade inválida falha.
+O parser exige exatamente um teste iniciado e concluído, um `OK (1 test)` e
+`INSTRUMENTATION_CODE: -1`, rejeitando skip/assumption, saída incompleta ou
+contagem diferente. O wrapper
+legado `run-admin-process-restart-test.sh` está desativado para evitar seletores
+obsoletos; `test-admin-process-restart-harness.sh` testa essa desativação. Depois
+do preflight QA do código Z007, uma task
+separada deve alterar o workflow trusted no default para invocar esse modo,
+preservando `contents: read`, checkout sem credenciais persistentes, sem secrets
+e sem self-hosted. Até esse merge, o workflow continua PENDING e a prova remota
+está pendente. Cada commit exige nova revisão/prova; nenhuma evidência anterior
+autoriza PASS do novo SHA.
+
+**Bloqueios ainda não resolvidos:** fixtures de instrumentação são fixtures
+mockadas no formato do AndroidJUnitRunner; não provam semântica real de `pidof`
+em API 31/35. Mocks apenas verificam o tratamento dos retornos apresentados;
+não substituem observação em AVD. O runner simples ainda não tem cobertura equivalente aos cenários
+históricos de ownership tardio de sockets, guardian ADB morto nem reutilização
+de PID; o teste legado que continha esses cenários foi desativado junto com o
+harness antigo. Revalidar nome/propriedade do guest não prova isolamento do
+processo AVD. O helper não vincula criptograficamente checkout/APKs ao SHA da
+task; `GITHUB_SHA` e `Z007_TASK_SHA` são campos independentes, apenas de formato.
+O workflow trusted separado precisa verificar remotamente o SHA da task e a
+procedência dos APKs; deve validar o resumo com
+`scripts/validate-z007-summary.sh` e permitir upload somente desse arquivo.
+Falha ao remover qualquer arquivo bruto bloqueia a prova (`cleanup=FAIL`); se
+SIGKILL impedir a escrita do resumo, a ausência dele deve falhar fechado no
+validador/workflow. Não declarar isolamento nem PASS remoto antes desses gates
+e da prova real em API 31/35.
+
 O bootstrap de CI executa `scripts/test-validate-z007-proof.sh` sobre um
 repositório temporário sintético: aceita descendente e rejeita SHA ancestral,
 divergente, inválido/curto/maiúsculo, HEAD desatualizado, branch/ref erradas e

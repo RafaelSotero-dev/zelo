@@ -12,8 +12,8 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Two-phase test driven by scripts/run-admin-process-restart-test.sh on a fresh disposable AVD.
- * Phase two runs only after the harness force-stops both app packages and reboots that AVD.
+ * Three-phase test driven by the reviewed Z007 workflow on a fresh disposable AVD.
+ * The harness proves process death before reboot, then separately proves reboot persistence.
  */
 class AdminProcessRestartTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
@@ -42,31 +42,42 @@ class AdminProcessRestartTest {
         marker.writeText("${Process.myPid()}\n${SystemClock.elapsedRealtime()}\n$bootCount")
     }
 
-    @Test fun verifyProcessRestartRetainsAttemptsAndKeystoreButNotSession() = runBlocking {
+    @Test fun verifyForceStoppedProcessRestartRetainsAttemptsButNotSession() = runBlocking {
         requireDedicatedHarness()
         assertTrue("missing stage marker", marker.isFile)
         val fields = marker.readText().trim().lines()
         assertEquals(3, fields.size)
-        fields[0].toInt() // recorded old process id; it is metadata only and never targeted by host tools
+        val oldPid = fields[0].toInt()
         fields[1].toLong() // old boot's monotonic timestamp; never compared across boots
         val stagedBootCount = fields[2].toInt()
         val currentBootCount = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
-        assertTrue("harness must reboot the disposable AVD", currentBootCount > stagedBootCount)
+        assertEquals("reboot must happen only after process-death proof", stagedBootCount, currentBootCount)
+        assertNotEquals("instrumentation must run in a new process", oldPid, Process.myPid())
 
         val admin = CaregiverAdmin.from(context, maxFailures = 6, lockoutMs = { 5_000 })
         assertFalse("in-memory session must not survive process death", admin.isSessionActive())
         val firstFailure = admin.authenticate(charArrayOf('0', '0', '0', '0'))
         assertTrue("persisted lockout or failure count was lost", firstFailure is AuthResult.Locked)
-        val firstDelay = (firstFailure as AuthResult.Locked).retryAfterMs
-        assertTrue(firstDelay in 1..CaregiverAdmin.MAX_LOCKOUT_MS)
-        delay(firstDelay + 25)
+        marker.appendText("\nprocess-restart-verified")
+    }
 
-        val secondFailure = admin.authenticate(charArrayOf('0', '0', '0', '0'))
-        assertTrue("failure count did not survive process/reboot", secondFailure is AuthResult.Locked)
-        val secondDelay = (secondFailure as AuthResult.Locked).retryAfterMs
-        assertTrue(secondDelay in 1..CaregiverAdmin.MAX_LOCKOUT_MS)
-        delay(secondDelay + 25)
+    @Test fun verifyRebootRetainsAttemptsAndKeystoreButNotSession() = runBlocking {
+        requireDedicatedHarness()
+        assertTrue("missing stage marker", marker.isFile)
+        val fields = marker.readText().trim().lines()
+        assertEquals(4, fields.size)
+        val stagedBootCount = fields[2].toInt()
+        assertEquals("force-stop phase must complete before reboot", "process-restart-verified", fields[3])
+        val currentBootCount = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        assertTrue("harness must reboot the disposable AVD", currentBootCount > stagedBootCount)
 
+        val admin = CaregiverAdmin.from(context, maxFailures = 6, lockoutMs = { 5_000 })
+        assertFalse("in-memory session must not survive reboot", admin.isSessionActive())
+        val persistedFailure = admin.authenticate(charArrayOf('0', '0', '0', '0'))
+        assertTrue("lockout/failure count or Keystore verifier was lost", persistedFailure is AuthResult.Locked)
+        val retryAfter = (persistedFailure as AuthResult.Locked).retryAfterMs
+        assertTrue(retryAfter in 1..CaregiverAdmin.MAX_LOCKOUT_MS)
+        delay(retryAfter + 25)
         assertEquals(AuthResult.Authenticated, admin.authenticate(charArrayOf('4', '8', '2', '6')))
         assertTrue("Keystore verifier did not authenticate after restart", admin.isSessionActive())
         admin.endSession()

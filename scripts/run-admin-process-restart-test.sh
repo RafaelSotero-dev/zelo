@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Two-phase process-death/reboot test. No default ADB and no user device are targeted.
+# Disabled legacy harness; retained as an explicit fail-closed entrypoint.
 set -Eeuo pipefail
+echo "legacy Z007 harness disabled: use run-android-tests.sh proof mode only from the separately reviewed trusted workflow" >&2
+exit 2
 [[ $# == 1 && ( "$1" == 31 || "$1" == 35 ) ]] || { echo "usage: $0 <31|35>" >&2; exit 2; }
 api=$1
 repo="$(cd "$(dirname "$0")/.." && pwd)"

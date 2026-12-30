@@ -30,8 +30,11 @@ jobs:
           for script in .opencode/skills/zelo-pr/scripts/*.sh; do bash -n "$script"; done
           for doc in AGENTS.md docs/{DESIGN,FLUXO,PLANO}.md; do test -s "$doc"; done
           sh -n scripts/install-hooks.sh
-          bash -n scripts/run-android-tests.sh scripts/test-run-android-tests.sh
+          bash -n scripts/run-android-tests.sh scripts/run-z007-proof-phases.sh scripts/z007-instrumentation-result.sh scripts/validate-z007-summary.sh scripts/test-run-android-tests.sh scripts/test-z007-instrumentation-result.sh scripts/test-validate-z007-summary.sh
           scripts/test-run-android-tests.sh
+          scripts/test-admin-process-restart-harness.sh
+          scripts/test-z007-instrumentation-result.sh
+          scripts/test-validate-z007-summary.sh
           bash -n scripts/validate-z007-proof.sh scripts/test-validate-z007-proof.sh
           scripts/test-validate-z007-proof.sh
           bash -n scripts/test-z007-workflow-trust.sh
