@@ -55,6 +55,18 @@ gh api -X POST "repos/{owner}/{repo}/statuses/$(git rev-parse HEAD)" \
 
 ## Gates em ambas as rodadas
 
+### Automação de UI Z025
+
+O MCP local `mobile-next` pode ser habilitado explicitamente em
+`opencode.json`; usar somente AVD descartável, nunca dispositivo pessoal.
+A configuração o mantém desabilitado por padrão. Antes de habilitar, o QA
+deve verificar conexão e telemetria; ausência de MCP bloqueia as provas UI
+que dependam dele. O cenário versionado `.maestro/preview-home.yaml` cobre
+somente a Home preview existente, sem substituir testes instrumentados.
+Maestro deve rodar exclusivamente no GitHub Actions, nunca localmente. A
+execução CI fica BLOCKED até fixar versão e checksum do artefato, validar
+compatibilidade e publicar evidência sanitizada. Não declarar PASS sem isso.
+
 - Sempre: `git diff --check origin/main...HEAD`, escopo, aceite, segredos e status limpo. Z000 sem remoto usa `main` local, valida JSON, modelos, links, sintaxe shell e cenários positivos/negativos dos hooks. Registrar pendência de revalidação remota.
 - Desde Z001: `./gradlew :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`. Compilação Kotlin é o typecheck. Executar também os demais linters configurados. Não suprimir falhas.
 - UI, integração ou política: `./gradlew :app:connectedDebugAndroidTest` em emulador isolado e cenários da task no dispositivo aplicável. Sem aparelho exigido ou teste relevante, marcar BLOCKED. Não provisionar nem apagar aparelho pessoal sem autorização.

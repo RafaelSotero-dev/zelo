@@ -2,6 +2,19 @@
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "pm",
   "model": "openai/gpt-6-luna",
+  "mcp": {
+    "servers": {
+      "mobile-next": {
+        "type": "local",
+        "command": ["npx", "--yes", "@mobilenext/mobile-mcp@0.0.28"],
+        "disabled": true,
+        "environment": {
+          "DO_NOT_TRACK": "1",
+          "MOBILE_MCP_TELEMETRY": "0"
+        }
+      }
+    }
+  },
   "agents": {
     "pm": {
       "mode": "primary",

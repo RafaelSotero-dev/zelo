@@ -123,3 +123,25 @@ O teste `returningFromSystemHomeReopensSamePreview` envia Home ao sistema,
 aguarda a Activity sair de STARTED e relança o pacote, então verifica textos
 visíveis. Isso demonstra saída via Home e reabertura da Activity por intent; não
 testa Zelo como launcher padrão, persistência de perfil nem aceite U1.
+# CI e automação de interface
+
+Os gates Android existentes executam em CI em AVDs API 31 e 35; os testes
+instrumentados permanecem obrigatórios. O cenário `.maestro/preview-home.yaml`
+é uma especificação inicial da Home preview, não substitui testes instrumentados.
+
+**Bloqueio Z025:** Maestro ainda não é executado pelo workflow. A instalação
+oficial disponível (`get.maestro.mobile.dev`) é um bootstrap remoto sem versão
+imobilizada nem checksum verificado nesta task; executá-lo no CI contrariaria
+o requisito de supply chain. Antes de habilitar o passo, fixe release/artefato
+por versão e checksum confiáveis, confirme compatibilidade com runner/Android,
+e publique relatório JUnit sanitizado. Até isso ocorrer, evidência Maestro é
+BLOCKED, não PASS. Não executar Maestro localmente.
+
+O MCP `mobile-next` está configurado desabilitado por padrão para evitar
+conexão acidental; sua disponibilidade e telemetria devem ser verificadas pelo
+QA após habilitação explícita em ambiente com AVD descartável. Não usar aparelho
+pessoal nem fornecer PIN, dados pessoais ou segredos ao servidor.
+
+Fluxo obrigatório permanece: compilar Kotlin e AndroidTest, unit tests, lint,
+assembleDebug e connectedDebugAndroidTest nas APIs aplicáveis. Falha/ausência
+de gate é bloqueante; MCP e Maestro não substituem esses testes.
