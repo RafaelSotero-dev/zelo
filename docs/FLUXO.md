@@ -19,12 +19,13 @@ Na primeira checkout que contém estes arquivos, rode `sh scripts/install-hooks.
    git -C ".worktrees/$id" branch --unset-upstream
    ```
 
-2. Dev entra na worktree, implementa, testa e faz commits isolados. Não tocar em outra task, stash global ou arquivos principais. Entregar árvore limpa ao QA; nenhum escritor simultâneo.
-3. QA revisa diff contra a base e executa a matriz abaixo. Falha retorna ao responsável na mesma task.
-4. Dev executa `git fetch origin main` e `git merge --no-edit origin/main` **na branch da task**. Resolver conflitos ali, sem sobrescrever mudanças alheias. Se houver dúvida, parar e acionar PM.
-5. Dev publica apenas a branch com `git push -u origin HEAD:refs/heads/task/Z004` (ajustar ID). QA repete todos os gates, mesmo sem mudança. Registrar task, SHA da base e HEAD, comandos, resultados e evidências sem dados pessoais. QA publica o status abaixo **antes do PR**. Nova mudança invalida o parecer.
-6. Após PASS final, QA executa a [skill zelo-pr](../.opencode/skills/zelo-pr/SKILL.md). Se main avançar, voltar ao passo 4; se HEAD mudar, repetir o QA e validar novamente o PR existente.
-7. QA confirma merge, encerra uso da worktree e executa a limpeza da skill pela raiz principal. Reportar ao PM qualquer pendência sem forçar remoção.
+2. Dev implementa e commita na worktree da task, sem executar validações locais. Entrega ao QA o SHA e descrição do aceite; nenhum escritor simultâneo.
+3. QA faz somente análise local de diff, código e aceite observável. Não executa compilação, testes, linters, scripts de verificação, MCP, Maestro nem emuladores. Divergência retorna ao Dev na mesma worktree.
+4. Dev atualiza a branch com `origin/main` e publica somente a branch da task. QA abre ou retoma o PR após a análise, conforme a [skill zelo-pr](../.opencode/skills/zelo-pr/SKILL.md); os gates de compilação, unitários, lint, instrumentados e demais checks são executados pelo GitHub Actions.
+5. QA integra somente após todos os checks remotos obrigatórios ficarem verdes; alteração de SHA/base exige nova análise e nova execução remota. Não inventar PASS nem usar bypass.
+6. QA confirma merge, encerra uso da worktree e executa a limpeza da skill pela raiz principal. Reportar ao PM qualquer pendência sem forçar remoção.
+
+**Transição pendente:** o fluxo atualmente integrado ainda exige duas rodadas de gates locais e aceite publicado antes do PR. Esta proposta substitui esses gates por análise local e CI remota, mas não revoga sozinha a regra integrada nem os pré-requisitos atuais da skill `zelo-pr`. Até decisão explícita do PM, reportar o conflito como bloqueio; não declarar conformidade ou PASS.
 
 ### Exceção Z019 — prova destrutiva Z007 em AVD
 
@@ -53,9 +54,17 @@ gh api -X POST "repos/{owner}/{repo}/statuses/$(git rev-parse HEAD)" \
   -f context='Zelo QA' -f state="${resultado:?success ou failure}" -f description="${resumo:?Resumo do QA}"
 ```
 
-## Gates em ambas as rodadas
+## Revisão local e gates de CI
 
-- Sempre: `git diff --check origin/main...HEAD`, escopo, aceite, segredos e status limpo. Z000 sem remoto usa `main` local, valida JSON, modelos, links, sintaxe shell e cenários positivos/negativos dos hooks. Registrar pendência de revalidação remota.
-- Desde Z001: `./gradlew :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`. Compilação Kotlin é o typecheck. Executar também os demais linters configurados. Não suprimir falhas.
-- UI, integração ou política: `./gradlew :app:connectedDebugAndroidTest` em emulador isolado e cenários da task no dispositivo aplicável. Sem aparelho exigido ou teste relevante, marcar BLOCKED. Não provisionar nem apagar aparelho pessoal sem autorização.
-- GitHub Actions repete gates automatizados no PR. QA verifica evidências manuais. Sem aceite prévio do QA e PR verde não existe integração, nem para correções urgentes.
+### Validação
+
+QA localmente revisa somente diff, código e aceite da task. Não executa gates ou
+interage com dispositivos. GitHub Actions mantém os checks automatizados e a
+matriz Android API 31/35. O cenário `.maestro/preview-home.yaml` permanece
+versionado e Maestro roda somente no CI com versão fixada e o opt-out de
+analytics documentado pelo fornecedor, validado no JAR da release.
+
+- QA revisa localmente escopo, código e aceite; não executa `git diff --check` como gate nem qualquer comando de validação.
+- GitHub Actions executa compilação Kotlin/AndroidTest, unitários, lint, assemble e instrumentados em AVDs isolados API 31 e API 35. Falhas/ausências são bloqueantes.
+- Maestro 2.14.0 executa no CI API 31/35 após validação de SHA-256 e inspeção estática da proteção `MAESTRO_CLI_NO_ANALYTICS`; nenhum ensaio local.
+- A política integrada de duas rodadas locais ainda conflita com esta mudança. Não registrar PASS/status de aceite nem executar a skill de integração enquanto o PM não resolver a transição.

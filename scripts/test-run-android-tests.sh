@@ -24,6 +24,11 @@ chmod +x "$tmp/mockbin/rm" "$tmp/mockbin/ss"
 cat >"$sdk/cmdline-tools/12.0/bin/avdmanager" <<'MOCK'
 #!/usr/bin/env bash
 [[ "$1 $2" == "create avd" ]] || exit 0
+if [[ "${MOCK_AVD_FAIL:-0}" == 1 ]]; then
+  echo 'SYNTHETIC_PRIVATE_PERSONAL_DATA'
+  echo 'SYNTHETIC_PRIVATE_ERROR' >&2
+  exit 42
+fi
 mkdir -p "$ANDROID_AVD_HOME/$4.avd"
 MOCK
 cat >"$bin/adb" <<'MOCK'
@@ -54,6 +59,7 @@ run() {
   set +e
   env ANDROID_SDK_ROOT="$sdk" ZELO_RUN_ROOT="$root" ZELO_GRADLE="$tmp/gradle" \
     MOCK_BOOT_FAIL="$([[ "$mode" == boot-fail ]] && echo 1 || echo 0)" \
+    MOCK_AVD_FAIL="$([[ "$mode" == avd-fail ]] && echo 1 || echo 0)" \
     MOCK_FAIL_RM_PATH="$([[ "$mode" == cleanup-fail ]] && echo "$root/avd" || echo '')" \
     MOCK_REPORT_PATH="$report" \
     PATH="$tmp/mockbin:$PATH" \
@@ -75,7 +81,11 @@ run() {
     if [[ -f "$owned_pid_file" ]]; then
       local owned_pid owned_state
       owned_pid="$(cat "$owned_pid_file")"
-      owned_state="$(ps -o stat= -p "$owned_pid" 2>/dev/null | tr -d ' ' || true)"
+      for _ in {1..100}; do
+        owned_state="$(ps -o stat= -p "$owned_pid" 2>/dev/null | tr -d ' ' || true)"
+        [[ -z "$owned_state" || "$owned_state" == Z* ]] && break
+        sleep .05
+      done
       [[ -z "$owned_state" || "$owned_state" == Z* ]] || {
         echo "owned child still alive: $owned_pid_file pid=$owned_pid"
         return 1
@@ -92,6 +102,10 @@ run() {
   fi
   if [[ "$mode" == boot-fail ]]; then
     [[ -f "$root/emulator.log" && -f "$root/avdmanager.log" ]]
+  fi
+  if [[ "$mode" == avd-fail ]]; then
+    ! grep -Eq 'SYNTHETIC_PRIVATE_(PERSONAL_DATA|ERROR)' "$tmp/$mode.out"
+    grep -q 'SYNTHETIC_PRIVATE_PERSONAL_DATA' "$root/avdmanager.log"
   fi
   if [[ "$mode" == cleanup-fail ]]; then
     grep -q 'cleanup: failed removing owned AVD files' "$tmp/$mode.out"
@@ -113,7 +127,7 @@ run() {
     fi
   fi
 }
-for mode in success gradle-fail boot-fail int term stuck cleanup-fail descendant-success descendant-fail; do
+for mode in success gradle-fail boot-fail avd-fail int term stuck cleanup-fail descendant-success descendant-fail; do
   cat >"$tmp/gradle" <<MOCK
 #!/usr/bin/env bash
 touch "$tmp/run-$mode/gradle.started"
@@ -136,6 +150,7 @@ MOCK
   chmod +x "$tmp/gradle"
   expected=0; [[ "$mode" == gradle-fail ]] && expected=23
   [[ "$mode" == boot-fail ]] && expected=1
+  [[ "$mode" == avd-fail ]] && expected=42
   [[ "$mode" == int ]] && expected=130
   [[ "$mode" == term ]] && expected=143
   [[ "$mode" == stuck ]] && expected=143

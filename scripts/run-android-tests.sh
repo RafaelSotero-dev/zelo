@@ -20,6 +20,9 @@ umask 077
 mkdir -m 700 "$root" || exit 1
 owner="$root/OWNER"
 printf '%s\n' "$run_id" >"$owner" || exit 1
+result_file="$root/zelo-status.txt"
+write_status() { printf 'instrumented=%s\nmaestro=%s\n' "$1" "$2" >"$result_file"; }
+write_status not-run not-run
 avd_home="$root/avd"
 avd="$run_id"
 adb_port=$((50371 + ($$ % 1000) * 2))
@@ -86,7 +89,11 @@ trap 'exit 143' TERM
 mkdir -m 700 "$avd_home" || exit 1
 image="system-images;android-${api};google_apis;x86_64"
 avd_created=1
-printf 'no\n' | "$avdmanager" create avd -n "$avd" -k "$image" --force >"$root/avdmanager.log" 2>&1 || { rc=$?; cat "$root/avdmanager.log" >&2; exit "$rc"; }
+printf 'no\n' | "$avdmanager" create avd -n "$avd" -k "$image" --force >"$root/avdmanager.log" 2>&1 || {
+  rc=$?
+  echo "AVD creation failed; raw output withheld" >&2
+  exit "$rc"
+}
 setsid "$adb" -P "$adb_port" nodaemon server >"$root/adb.log" 2>&1 &
 adb_pid=$!
 disown "$adb_pid" 2>/dev/null || true
@@ -116,11 +123,33 @@ setsid "$gradle" --no-daemon -Pkotlin.compiler.execution.strategy=in-process "$@
 gradle_pid=$!
 wait "$gradle_pid"; rc=$?
 # Retain its PGID: descendants can outlive the Gradle leader.
-cat "$root/gradle.log"
+instrumented=success
+(( rc == 0 )) || instrumented=failure
+maestro=not-run
+write_status "$instrumented" "$maestro"
 if [[ -d app/build/outputs/androidTest-results ]]; then
   cp -a app/build/outputs/androidTest-results "$root/" || {
     echo "could not preserve instrumented XML reports in $root" >&2
     (( rc != 0 )) || rc=1
   }
+fi
+if (( rc != 0 )); then
+  maestro=skipped-instrumented-failure
+  write_status "$instrumented" "$maestro"
+elif [[ -n "${MAESTRO_BIN:-}" ]]; then
+  apk="app/build/outputs/apk/debug/app-debug.apk"
+  if maestro_result="$(scripts/run-maestro-smoke.sh "$adb" "$serial" "$apk" \
+    "$MAESTRO_BIN" .maestro/preview-home.yaml "$root/maestro-private")"; then
+    maestro=success
+  else
+    maestro="$maestro_result"
+    write_status "$instrumented" "$maestro"
+    echo "Maestro preview smoke failed ($maestro); raw output withheld" >&2
+    exit 1
+  fi
+  write_status "$instrumented" "$maestro"
+else
+  maestro=not-configured
+  write_status "$instrumented" "$maestro"
 fi
 exit "$rc"

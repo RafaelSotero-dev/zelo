@@ -1,0 +1,7 @@
+appId: org.zelo
+---
+- launchApp
+- assertVisible: "Prévia do Zelo"
+- swipe:
+    direction: UP
+- assertVisible: "Emergência"
