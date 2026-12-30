@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import pathlib
+import os
 import subprocess
 import tempfile
 
@@ -56,6 +57,25 @@ with tempfile.TemporaryDirectory(prefix="zelo-evidence-test-") as temp:
     ):
         assert expected in out, out
 
+    # Keep unit-report and lint regressions covered independently from device reports.
+    unit_cases = (
+        ("missing", None, "report=missing-or-invalid"),
+        ("zero", '<testsuite tests="0" failures="0" errors="0" skipped="0"/>', "BLOCKED(zero-tests)"),
+        ("failure", f'<testsuite tests="2" failures="1" errors="0" skipped="0"><failure>{marker}</failure></testsuite>', "BLOCKED(failure-or-skip)"),
+        ("skip", '<testsuite tests="2" failures="0" errors="0" skipped="1"/>', "BLOCKED(failure-or-skip)"),
+    )
+    for case, xml, expected in unit_cases:
+        unit.write_text(xml, encoding="utf-8") if xml is not None else unit.unlink(missing_ok=True)
+        rc, out, err = invoke(work, root)
+        assert rc == 0 and expected in out and "unit=" in out, (case, rc, out, err)
+        assert marker not in out + err
+    unit.write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"/>', encoding="utf-8")
+    lint.write_text(f"1 error, 0 warnings {marker}\n", encoding="utf-8")
+    rc, out, err = invoke(work, root)
+    assert rc == 0 and "lint=success errors=1 warnings=0 BLOCKED" in out, (rc, out, err)
+    assert marker not in out + err
+    lint.write_text("0 errors, 2 warnings\n", encoding="utf-8")
+
     # Independently exercise instrumented and Maestro reports against every bad report shape.
     bad_reports = (
         ("missing", None, "report=missing-or-invalid"),
@@ -71,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix="zelo-evidence-test-") as temp:
             other.write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"/>', encoding="utf-8")
             status(root)
             rc, out, err = invoke(work, root)
-            assert rc != 0 and expected in out, (target_name, case, rc, out, err)
+            assert rc == 0 and expected in out, (target_name, case, rc, out, err)
             assert marker not in out + err
         target.write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"/>', encoding="utf-8")
 
@@ -79,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix="zelo-evidence-test-") as temp:
     for key, report in (("instrumented", instrumented), ("maestro", maestro)):
         status(root, **({"instrumented": "not-run"} if key == "instrumented" else {"maestro": "not-run"}))
         rc, out, _ = invoke(work, root)
-        assert rc != 0 and f"{key}=not-run" in out and "BLOCKED" in out, out
+        assert rc == 0 and f"{key}=not-run" in out and "BLOCKED" in out, out
         status(root)
         report.write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"/>', encoding="utf-8")
 
@@ -89,17 +109,29 @@ with tempfile.TemporaryDirectory(prefix="zelo-evidence-test-") as temp:
         ("unit-skipped", ["31", str(root), "success", "skipped", "success", "success", "success", "success"]),
     ):
         rc, out, err = invoke(work, root, args)
-        assert rc != 0 and "BLOCKED" in out, (label, rc, out, err)
+        assert rc == 0 and "BLOCKED" in out, (label, rc, out, err)
     (work / "evidence/result.txt").unlink(missing_ok=True)
     (work / "evidence").rmdir()
     rc, out, err = invoke(work, root, make_output_parent=False)
     assert rc == 125 and out == "" and err == "artifact-open-failure", (rc, out, err)
 
-    # CI must remove a partial/blocked summary instead of publishing it as an artifact.
+    # Exercise the exact publisher used by CI: a valid BLOCKED report survives,
+    # while a genuine writer/generation error removes any partial artifact.
+    publisher = repo / "scripts/publish-ci-evidence.sh"
+    artifact = work / "publisher-evidence.txt"
+    publisher_args = ["31", str(root), "success", "success", "success", "success", "success", "success", str(artifact)]
+    status(root, instrumented="not-run")
+    env = {**os.environ, "CI_EVIDENCE_WORKSPACE": str(work)}
+    result = subprocess.run([str(publisher), *publisher_args], text=True, capture_output=True, cwd=repo, env=env)
+    assert result.returncode != 0 and artifact.is_file() and "BLOCKED" in artifact.read_text(), (result, artifact)
+    bad_args = ["invalid-api", str(root), "success", "success", "success", "success", "success", "success", str(artifact)]
+    result = subprocess.run([str(publisher), *bad_args], text=True, capture_output=True, cwd=repo, env=env)
+    assert result.returncode != 0 and not artifact.exists(), result
+    status(root)
+    result = subprocess.run([str(publisher), *publisher_args], text=True, capture_output=True, cwd=repo, env=env)
+    assert result.returncode == 0 and artifact.is_file() and "BLOCKED" not in artifact.read_text(), result
     workflow = (repo / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    evidence_step = workflow.split("- name: Criar evidência mínima sanitizada", 1)[1].split("- name:", 1)[0]
-    assert "if ! scripts/write-ci-evidence.py" in evidence_step
-    assert "rm -f \"$evidence\"" in evidence_step
+    assert "scripts/publish-ci-evidence.sh" in workflow
     assert "if-no-files-found: error" in workflow
 
 print("PASS: independent instrumented/Maestro missing, zero, failure, skip, malformed and not-run cases; fail-closed artifact and sanitization")

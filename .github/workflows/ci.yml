@@ -40,7 +40,7 @@ jobs:
           scripts/test-run-maestro-smoke.sh
           PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" python3 -m py_compile scripts/write-ci-evidence.py scripts/test-ci-evidence.py
           scripts/test-ci-evidence.py
-          bash -n scripts/test-maestro-evidence.sh scripts/check-node-toolchain.sh scripts/test-node-toolchain.sh
+          bash -n scripts/test-maestro-evidence.sh scripts/publish-ci-evidence.sh scripts/check-node-toolchain.sh scripts/test-node-toolchain.sh
           scripts/test-maestro-evidence.sh
           bash -n scripts/test-mobilemcp-config.sh
           bash -n scripts/verify-maestro-analytics.sh
@@ -183,28 +183,16 @@ jobs:
             exit 1
           fi
       - id: maestro-install
-        name: Baixar Maestro oficial fixado e validar SHA-256
-        env:
-          MAESTRO_CLI_NO_ANALYTICS: '1'
-          MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
+        name: Bloquear Maestro até prova integral de opt-out
         run: |
-          set -euo pipefail
-          url=https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip
-          curl --fail --location --retry 3 "$url" -o "$RUNNER_TEMP/maestro.zip"
-          echo '8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  '"$RUNNER_TEMP/maestro.zip" | sha256sum --check
-          mkdir -p "$RUNNER_TEMP/maestro"
-          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro"
-          test -x "$RUNNER_TEMP/maestro/bin/maestro"
-          scripts/verify-maestro-analytics.sh "$RUNNER_TEMP/maestro/lib/maestro-cli-2.14.0.jar"
-          "$RUNNER_TEMP/maestro/bin/maestro" --version
+          echo "::error::Maestro permanece desabilitado: não há prova integral verificável de opt-out de telemetria."
+          exit 1
       - id: android
-        name: Executar testes instrumentados e Maestro no AVD isolado
+        name: Executar testes instrumentados; smoke Maestro permanece bloqueado
+        if: ${{ always() && steps.assemble.outcome == 'success' }}
         env:
           ANDROID_CMDLINE_TOOLS: latest
-          MAESTRO_CLI_NO_ANALYTICS: '1'
-          MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true'
           ZELO_RUN_ROOT: ${{ runner.temp }}/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}
-          MAESTRO_BIN: ${{ runner.temp }}/maestro/bin/maestro
         run: scripts/run-android-tests.sh "${{ matrix.api-level }}" --stacktrace
       - name: Criar evidência mínima sanitizada
         if: always()
@@ -216,21 +204,11 @@ jobs:
           INSTALL_OUTCOME: ${{ steps.maestro-install.outcome }}
           ANDROID_OUTCOME: ${{ steps.android.outcome }}
         run: |
-          evidence="$RUNNER_TEMP/zelo-evidence-api-${{ matrix.api-level }}.txt"
-          if ! scripts/write-ci-evidence.py "${{ matrix.api-level }}" \
+          scripts/publish-ci-evidence.sh "${{ matrix.api-level }}" \
             "$RUNNER_TEMP/zelo-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}" \
             "$COMPILE_OUTCOME" "$UNIT_OUTCOME" "$LINT_OUTCOME" "$ASSEMBLE_OUTCOME" \
             "$INSTALL_OUTCOME" "$ANDROID_OUTCOME" \
-            > "$evidence"; then
-            rm -f "$evidence"
-            echo "::error::Falha ao gerar resumo sanitizado"
-            exit 1
-          fi
-          if [[ ! -s "$evidence" ]]; then
-            rm -f "$evidence"
-            echo "::error::Resumo sanitizado vazio"
-            exit 1
-          fi
+            "$RUNNER_TEMP/zelo-evidence-api-${{ matrix.api-level }}.txt"
       - name: Publicar somente evidência mínima
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -140,24 +140,23 @@ O workflow baixa a release oficial `cli-2.14.0` do repositório
 `8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500` antes de
 extrair. Executa o cenário somente no AVD isolado já criado pelo runner de
 testes, depois dos instrumentados. A CLI é invocada com
-`MAESTRO_CLI_NO_ANALYTICS=1`; antes de executar a CLI, o workflow usa `javap`
-no bytecode da release verificada e confirma que
-`getAnalyticsDisabledWithEnvVar()` lê a variável e
-`eventDispatcher$lambda$2` impede dispatch quando presente. Isso é evidência
-parcial do caminho de dispatch inspecionado, não comprova desativação integral
-de toda telemetria em toda execução. O bloqueio não é removido: qualquer
-incerteza sobre opt-out integral mantém o smoke Maestro BLOCKED; não alegar
-garantia completa de ausência de telemetria. A execução captura output e
-artifacts localmente e não os publica. O instalador não usa `latest` nem
-`curl | bash`.
+Em `cli-2.14.0`, a inspeção anterior de bytecode com `javap` observou a leitura
+de `MAESTRO_CLI_NO_ANALYTICS` e um desvio de dispatch. Isso é evidência parcial,
+não comprova desativação integral de toda telemetria, inclusive em `--version`.
+Por isso o workflow atual **não baixa nem executa Maestro**, nem mesmo
+`--version`: o step `maestro-install` falha explicitamente com motivo fixo,
+instrumentados podem prosseguir sem Maestro, e o resumo final permanece
+BLOCKED. Nenhuma variável de opt-out é tratada como prova suficiente. Só
+reconsiderar após prova verificável/decisão documentada que cubra todos os
+caminhos de telemetria; jamais ativar telemetria.
 
-`scripts/run-maestro-smoke.sh` tem guarda operacional que exige
+`scripts/run-maestro-smoke.sh` também tem guarda operacional que exige
 `GITHUB_ACTIONS=true` antes de qualquer instalação/execução, para falhar fechado
 fora do CI esperado. Essa variável não é uma fronteira de segurança: qualquer
 processo local pode defini-la manualmente. Ela previne execução acidental, não
-substitui isolamento nem aprovação. O teste usa stubs e comprova que, sem a
-variável, o helper falha antes de chamar ADB/Maestro; Maestro não é executado
-localmente.
+substitui o bloqueio de política acima, isolamento nem aprovação. O teste usa
+stubs e comprova que, sem a variável, o helper falha antes de chamar ADB/Maestro;
+Maestro não é executado localmente.
 
 Antes de abrir OpenCode na worktree, executar `npm ci --ignore-scripts
 --no-audit --no-fund`. O OpenCode configura `mcp.servers.mobile-next` como
@@ -197,12 +196,15 @@ O cenário é somente smoke de layout: abre a Home preview, confirma título,
 faz swipe seguro e confirma emergência. Os controles de destino e emergência
 estão desabilitados nesta preview; portanto não prova navegação/ações funcionais.
 `scripts/test-maestro-evidence.sh` valida estaticamente o fluxo e a allowlist
-de artifacts; `scripts/test-ci-evidence.py` exercita separadamente os reports
+de artifacts; `scripts/test-ci-evidence.py` restaura cobertura de unit/lint e
+exercita separadamente os reports
 instrumentados/Maestro: ausente, XML malformado, zero, falha e skip, além de
 estados de etapa não executada. Também testa falha na criação do arquivo de
-evidência e verifica que CI remove o resumo parcial em caso de falha, exige
-status de falha/ausência de artifact e confirma que nomes/mensagens sintéticos
-não vazam. Nenhum executa Maestro.
+evidência e executa `publish-ci-evidence.sh` ponta a ponta: resumo válido
+BLOCKED é preservado como artifact sanitizado e retorna falha; erro real de
+geração remove artifact parcial e também falha; sucesso publica resumo sem
+BLOCKED. Confirma ainda que nomes/mensagens sintéticos não vazam. Nenhum
+executa Maestro.
 
 Documentação upstream consultada: [Maestro test reports and
 artifacts](https://docs.maestro.dev/maestro-flows/workspace-management/test-reports-and-artifacts)

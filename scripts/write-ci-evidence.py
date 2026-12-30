@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Emit counts and fixed outcomes only; never copy test names or messages."""
 import glob
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -66,6 +67,7 @@ compile_state, unit_state, lint_state, assemble_state, install_state, android_st
     outcome, (compile_state, unit_state, lint_state, assemble_state, install_state, android_state)
 )
 root = Path(run_root)
+workspace = Path(os.environ.get("CI_EVIDENCE_WORKSPACE", "."))
 blocked = False
 status = {"instrumented": "not-run", "maestro": "not-run"}
 status_file = root / "zelo-status.txt"
@@ -84,8 +86,8 @@ for name, state in (("compile", compile_state), ("maestro_install", install_stat
         print(f"{name}={state} BLOCKED")
     else:
         print(f"{name}={state}")
-print(report_line("unit", unit_state, glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")))
-lint_report = Path("app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt")
+print(report_line("unit", unit_state, glob.glob(str(workspace / "app/build/test-results/testDebugUnitTest/TEST-*.xml"))))
+lint_report = workspace / "app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
 lint_counts = None
 if lint_report.is_file():
     match = re.search(r"(\d+) errors?, (\d+) warnings?", lint_report.read_text(errors="replace"))
@@ -103,5 +105,5 @@ else:
         print(f"lint={lint_state} errors={lint_counts[0]} warnings={lint_counts[1]}" if lint_counts else f"lint={lint_state} counts=unavailable")
 print(report_line("instrumented", status["instrumented"], glob.glob(str(root / "androidTest-results/**/TEST-*.xml"), recursive=True)))
 print(report_line("maestro", status["maestro"], glob.glob(str(root / "maestro-private/maestro-report.xml"))))
-if blocked:
-    raise SystemExit(1)
+# A BLOCKED summary is still a valid, sanitized artifact. The workflow decides
+# the job outcome after preserving it; nonzero here is reserved for generation errors.

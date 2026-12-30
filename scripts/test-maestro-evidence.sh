@@ -23,7 +23,10 @@ grep -Fq 'path: ${{ runner.temp }}/zelo-evidence-api-${{ matrix.api-level }}.txt
 for id in compile unit lint assemble maestro-install android; do
   grep -Fq "id: $id" .github/workflows/ci.yml
 done
-grep -Fq 'scripts/write-ci-evidence.py' .github/workflows/ci.yml
+grep -Fq 'scripts/publish-ci-evidence.sh' .github/workflows/ci.yml
+grep -Fq 'Maestro permanece desabilitado' .github/workflows/ci.yml
+! grep -Fq 'maestro/bin/maestro' .github/workflows/ci.yml
+! grep -Fq 'MAESTRO_CLI_NO_ANALYTICS' .github/workflows/ci.yml
 grep -Fq '>"$logs/maestro-cli.log" 2>&1' scripts/run-maestro-smoke.sh
 if grep -Fq 'cat "$root/gradle.log"' scripts/run-android-tests.sh; then
   echo "raw Gradle output must not be printed" >&2
